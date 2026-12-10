@@ -41,26 +41,32 @@ reemplazando el archivo.
 - **Guía de programación** (EPG de Xtream): ahora/después en los canales y el reproductor, y guía en rejilla.
 - **Mis números**: asigna canales a números y ve directo a ellos tecleando el número; canal anterior.
 - Directo, Películas y Series con categorías, filtro de texto, fichas y temporadas/episodios.
-- Portadas con **nota de IMDb** y año. Se puede ordenar por nota IMDb, por fecha de inclusión en la lista, por año de estreno o por nombre.
+- **Categorías fijadas** arriba del todo, en el orden en que las fijes.
+- Portadas con **nota de IMDb** y año. Se puede ordenar por nota IMDb, por fecha de inclusión en la lista, por año de estreno o por nombre, y **filtrar por nota mínima**.
+- **Menú con pulsación larga** (mantener OK o clic derecho): ver, favoritos, asignar número, ocultar la categoría, quitar del historial, marcar episodios como vistos hasta ese.
 - **Buscador** global o por catálogo (Directo, Películas, Series), sin distinguir acentos.
 - **Historial** con progreso: reanudar donde lo dejaste, marcas de visto/en curso en portadas y episodios, quitar elementos o vaciarlo.
 - **Mi lista**: *Ver luego* (las películas se quitan solas al terminarlas) y *Favoritos*; los canales favoritos salen como categoría propia en Directo.
 - **Filtros de contenido**: ocultar categorías a mano, por patrón (`AR*`, `*ADULT*`, `/regex/`), por alfabeto (árabe, cirílico…) o por prefijo de país detectado automáticamente.
 - **Copia y sincronización** sin cuentas: código de un solo uso (cifrado AES-256, vía ntfy.sh, caduca en 3 h) o archivo.
+- **Actualización automática** desde las releases de GitHub: aviso al abrir la app (una vez al día) o desde **Ajustes → TripleTV**; en Android abre el instalador, en Windows y en el AppImage de Linux se reemplaza y se reinicia sola.
+- Listas guardadas 12 h en el aparato para arrancar al momento (**Ajustes → Recargar listas** las descarga de nuevo); directo en MPEG-TS o HLS.
+- Fondo espacial (varias nebulosas a elegir) o liso.
 - Tipografía Manrope (OFL), con todo el texto 2 puntos más grande.
-- Interfaz manejable con mando de TV (D-pad, OK, Atrás, CH+/CH−), teclado y ratón.
+- Interfaz manejable con mando de TV (D-pad, OK, Atrás, CH+/CH−), teclado y ratón. En la tele, los campos de texto no abren el teclado hasta que pulsas OK sobre ellos.
 - Reproductor:
   - pistas de **audio** del stream, con idiomas preferidos que se eligen solos;
-  - **subtítulos** incrustados, cargar un archivo `.srt/.ass/.vtt`, ajustar el retraso y **sincronizar como en VLC** (botones *Audio escuchado* y *Texto visto*, o teclas H y J);
+  - **subtítulos** incrustados, cargar un archivo `.srt/.ass/.vtt`, escribir el retraso a mano y **sincronizar como en VLC** (botones *Audio escuchado* y *Texto visto*, o teclas H y J); los subtítulos **suben al mostrar los controles** para no quedar tapados;
   - **saltar intro/créditos** (capítulos del archivo o intro marcada a mano una vez por serie);
-  - botón **Volver**;
+  - botón **Volver** y, en Windows y Linux, **pantalla completa** (botón o doble clic);
+  - **panel de información** del vídeo: códec, resolución, fps, frecuencia de la pantalla, decodificación por hardware, fotogramas perdidos, bitrate, audio y búfer;
   - **búsqueda de subtítulos en addons**, y **búsqueda automática** al empezar una película o un
     episodio si no hay subtítulos en tu idioma;
   - **salida de audio para equipos 2.0/2.1**: mezcla las pistas 5.1/7.1 a estéreo sin perder el canal central (la voz), con una opción de voz realzada y un *modo noche* que comprime el rango dinámico;
   - **reconexión automática** del directo y **siguiente episodio con cuenta atrás**;
-  - zapping (↑/↓ en directo), barra de avance con marcador y aceleración, ±10 s y paso al siguiente episodio al acabar;
+  - zapping (↑/↓ en directo); **barra de avance** a la que se entra con ↑: con ←/→ mueves un marcador que acelera si mantienes pulsado y salta una sola vez al soltar; ±10 s y paso al siguiente episodio al acabar;
   - en Android TV, **frecuencia de la pantalla ajustada al vídeo** (23,976/25/50 Hz) para un movimiento fluido, y pausa al salir de la app;
-  - subtítulos descargados guardados por título: al volver a verlo no se busca ni se gasta cuota.
+  - subtítulos (y su retraso) guardados por título: al volver a verlo se cargan los mismos, sin buscar ni gastar cuota.
 - **Addons**:
   - **OpenSubtitles** (integrado): API REST v1 de opensubtitles.com. Busca por TMDB/IMDb id, por
     título y por *hash* del archivo, que se calcula con dos peticiones HTTP Range y da
