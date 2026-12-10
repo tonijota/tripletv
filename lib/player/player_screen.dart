@@ -840,14 +840,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if ((lift - _subLift).abs() < 1) return;
     _subLift = lift;
     if (Platform.isAndroid) {
-      // mpv draws the subtitles into the video. sub-pos (% of the screen
-      // height, 100 = normal place) moves every kind: SRT, ASS and image subs
-      // (sub-margin-y leaves ASS alone).
-      final h = MediaQuery.sizeOf(context).height;
-      final native = _player.platform;
-      if (native is NativePlayer && h > 0) {
-        native.setProperty('sub-pos', '${(100 - lift / h * 100).round().clamp(0, 100)}');
-      }
+      setState(() {}); // AndroidVideoSurface draws them with _subLift
     } else {
       _videoKey.currentState?.setSubtitleViewPadding(
         EdgeInsets.fromLTRB(16, 0, 16, 24 + lift),
@@ -1064,7 +1057,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 fit: StackFit.expand,
                 children: [
                   if (Platform.isAndroid)
-                    AndroidVideoSurface(player: _player)
+                    AndroidVideoSurface(player: _player, subtitleLift: _subLift)
                   else
                     Video(
                       key: _videoKey,

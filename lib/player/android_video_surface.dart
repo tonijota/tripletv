@@ -11,7 +11,10 @@ import 'package:media_kit/media_kit.dart';
 /// renderers; a SurfaceView is what Kodi and mpv-android use.
 class AndroidVideoSurface extends StatefulWidget {
   final Player player;
-  const AndroidVideoSurface({super.key, required this.player});
+
+  /// Extra bottom space for the subtitles (the player's controls are shown).
+  final double subtitleLift;
+  const AndroidVideoSurface({super.key, required this.player, this.subtitleLift = 0});
 
   /// mpv options for this output. Call before the first open().
   static Future<void> configure(Player player) async {
@@ -107,7 +110,7 @@ class _AndroidVideoSurfaceState extends State<AndroidVideoSurface> {
               ..create();
           },
         ),
-        _Subtitles(player: widget.player),
+        _Subtitles(player: widget.player, lift: widget.subtitleLift),
       ],
     ),
   );
@@ -116,7 +119,8 @@ class _AndroidVideoSurfaceState extends State<AndroidVideoSurface> {
 /// Subtitles from mpv's text output, drawn by Flutter (as on desktop).
 class _Subtitles extends StatelessWidget {
   final Player player;
-  const _Subtitles({required this.player});
+  final double lift;
+  const _Subtitles({required this.player, this.lift = 0});
 
   @override
   Widget build(BuildContext context) => StreamBuilder<List<String>>(
@@ -127,8 +131,10 @@ class _Subtitles extends StatelessWidget {
       if (text.isEmpty) return const SizedBox.shrink();
       return Align(
         alignment: Alignment.bottomCenter,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(48, 0, 48, 56),
+        child: AnimatedPadding(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.fromLTRB(48, 0, 48, 56 + lift),
           child: Text(
             text,
             textAlign: TextAlign.center,
