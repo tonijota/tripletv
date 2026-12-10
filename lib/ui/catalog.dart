@@ -1,0 +1,527 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../addons/addon.dart';
+import '../addons/ratings_service.dart';
+import '../core/title_utils.dart';
+import '../player/play_item.dart';
+import '../player/player_screen.dart';
+import '../state/app_state.dart';
+import '../state/channel_numbers.dart';
+import '../state/epg_service.dart';
+import '../state/my_list.dart';
+import '../state/watch_history.dart';
+import '../xtream/models.dart';
+import '../xtream/xtream_client.dart';
+import 'screens/movie_detail_screen.dart';
+import 'screens/series_detail_screen.dart';
+import 'widgets/browse_pane.dart';
+import 'widgets/focusable.dart';
+import 'widgets/tv_actions.dart';
+import 'widgets/tv_text_field.dart';
+
+// --- play items -------------------------------------------------------------
+
+List<PlayItem> livePlaylist(XtreamClient client, AppSettings s, List<LiveChannel> channels) => [
+  for (final c in channels)
+    PlayItem(
+      id: 'l:${c.id}',
+      url: client.liveUrl(c, format: s.liveFormat),
+      title: c.name,
+      logo: c.logo,
+      content: ContentInfo(
+        kind: ContentKind.live,
+        title: cleanTitle(c.name).title,
+        streamUrl: client.liveUrl(c, format: s.liveFormat),
+      ),
+    ),
+];
+
+PlayItem moviePlayItem(XtreamClient client, VodInfo info, {String? imdbId}) {
+  final url = client.movieUrl(info.streamId, info.extension);
+  final clean = cleanTitle(info.name);
+  return PlayItem(
+    id: 'm:${info.streamId}',
+    url: url,
+    title: info.name,
+    logo: info.cover,
+    content: ContentInfo(
+      kind: ContentKind.movie,
+      title: clean.title,
+      year: info.year ?? clean.year,
+      tmdbId: info.tmdbId,
+      imdbId: info.imdbId ?? imdbId,
+      streamUrl: url,
+      fileName: '${info.name}.${info.extension}',
+    ),
+  );
+}
+
+List<PlayItem> episodePlaylist(
+  XtreamClient client,
+  SeriesItem series,
+  SeriesInfo info,
+  List<Episode> eps, {
+  String? imdbId,
+}) {
+  final clean = cleanTitle(info.name);
+  return [
+    for (final e in eps)
+      PlayItem(
+        id: 'e:${e.id}',
+        url: client.episodeUrl(e),
+        // Panels often put the series name in the episode title already.
+        title: e.title.toLowerCase().contains(clean.title.toLowerCase())
+            ? e.title
+            : '${info.name} · T${e.season}E${e.number} ${e.title}',
+        logo: e.image ?? info.cover,
+        seriesId: series.id,
+        content: ContentInfo(
+          kind: ContentKind.episode,
+          title: clean.title,
+          year: info.year ?? clean.year,
+          tmdbId: info.tmdbId,
+          imdbId: info.imdbId ?? imdbId,
+          season: e.season,
+          episode: e.number,
+          episodeTitle: e.title,
+          streamUrl: client.episodeUrl(e),
+          fileName: '${e.title}.${e.extension}',
+        ),
+      ),
+  ];
+}
+
+String formatDuration(Duration d) {
+  final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
+  final mm = m.toString().padLeft(2, '0'), ss = s.toString().padLeft(2, '0');
+  return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+}
+
+/// Opens the player; offers to resume when there is saved progress.
+Future<void> openPlayer(BuildContext context, List<PlayItem> playlist, int index) async {
+  final resume = context.read<WatchHistory>().resumePoint(playlist[index].id);
+  Duration? start;
+  if (resume != null) {
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(playlist[index].title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        content: Text('Lo dejaste en ${formatDuration(resume)}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Desde el principio')),
+          FilledButton.icon(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.play_arrow),
+            label: Text('Reanudar (${formatDuration(resume)})'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    if (choice) start = resume;
+  }
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => PlayerScreen(playlist: playlist, initialIndex: index, startAt: start),
+    ),
+  );
+}
+
+// --- ratings & sorting ------------------------------------------------------
+
+RatingRequest vodRatingRequest(VodItem v) {
+  final c = cleanTitle(v.name);
+  return RatingRequest(series: false, title: c.title, year: v.year ?? c.year, tmdbId: v.tmdbId);
+}
+
+RatingRequest seriesRatingRequest(SeriesItem s) {
+  final c = cleanTitle(s.name);
+  return RatingRequest(series: true, title: c.title, year: s.year ?? c.year, tmdbId: s.tmdbId);
+}
+
+/// Orders offered for movies and series. Unknown values always go last.
+List<SortOption<T>> catalogSorts<T>({
+  required RatingsService ratings,
+  required RatingRequest Function(T) request,
+  required String Function(T) name,
+  required DateTime? Function(T) added,
+  required int? Function(T) year,
+  required double? Function(T) panelRating,
+}) {
+  int desc<V extends Comparable>(V? a, V? b) {
+    if (a == null && b == null) return 0;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return b.compareTo(a);
+  }
+
+  int byImdb(T a, T b) {
+    final r = desc(ratings.cached(request(a)), ratings.cached(request(b)));
+    return r != 0 ? r : desc(panelRating(a), panelRating(b));
+  }
+
+  // Ask for the ratings of what is listed (capped to spare the daily quota).
+  void prefetch(List<T> items) => ratings.prefetch(items.take(400).map(request));
+
+  return [
+    const SortOption('Por defecto'),
+    SortOption('Nota IMDb', compare: byImdb, prepare: prefetch),
+    SortOption(
+      'Año de estreno + nota IMDb',
+      compare: (a, b) {
+        final y = desc(year(a), year(b));
+        return y != 0 ? y : byImdb(a, b);
+      },
+      prepare: prefetch,
+    ),
+    SortOption('Añadidas recientemente', compare: (a, b) => desc(added(a), added(b))),
+    SortOption('Año de estreno', compare: (a, b) => desc(year(a), year(b))),
+    SortOption('Nombre (A-Z)', compare: (a, b) => name(a).toLowerCase().compareTo(name(b).toLowerCase())),
+  ];
+}
+
+// --- cards ------------------------------------------------------------------
+
+class MoviePoster extends StatelessWidget {
+  final VodItem item;
+  const MoviePoster(this.item, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ratings = context.watch<RatingsService>();
+    final history = context.watch<WatchHistory>();
+    final list = context.watch<MyList>();
+    final req = vodRatingRequest(item);
+    final id = 'm:${item.id}';
+    return PosterCard(
+      title: item.name,
+      image: item.cover,
+      year: item.year,
+      imdb: ratings.get(req),
+      loadingRating: ratings.isPending(req),
+      panelRating: item.rating,
+      watched: history.isWatched(id),
+      progress: history.isInProgress(id) ? history.progress(id) : null,
+      later: list.contains(ListKind.later, id),
+      favorite: list.contains(ListKind.favorites, id),
+      onLongPress: () => movieMenu(context, item),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MovieDetailScreen(item: item))),
+    );
+  }
+}
+
+class SeriesPoster extends StatelessWidget {
+  final SeriesItem item;
+  const SeriesPoster(this.item, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ratings = context.watch<RatingsService>();
+    final state = context.watch<WatchHistory>().seriesState(item.id);
+    final list = context.watch<MyList>();
+    final req = seriesRatingRequest(item);
+    return PosterCard(
+      title: item.name,
+      image: item.cover,
+      year: item.year,
+      imdb: ratings.get(req),
+      loadingRating: ratings.isPending(req),
+      panelRating: item.rating,
+      statusLabel: state.started ? (state.watchedEpisodes > 0 ? '${state.watchedEpisodes} vistos' : 'Empezada') : null,
+      later: list.contains(ListKind.later, seriesKey(item)),
+      favorite: list.contains(ListKind.favorites, seriesKey(item)),
+      onLongPress: () => seriesMenu(context, item),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SeriesDetailScreen(item: item))),
+    );
+  }
+}
+
+class ChannelTile extends StatelessWidget {
+  final LiveChannel channel;
+  final VoidCallback onTap;
+  const ChannelTile({super.key, required this.channel, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final list = context.watch<MyList>();
+    final numbers = context.watch<ChannelNumbers>();
+    final fav = list.contains(ListKind.favorites, channelKey(channel));
+    final myNumber = numbers.numberOf(channel);
+    return SizedBox(
+      height: 58,
+      child: Row(
+        children: [
+          Expanded(
+            child: FocusableCard(
+              focusScale: 1.01,
+              onTap: onTap,
+              onLongPress: () => channelMenu(context, channel, onTap),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 56,
+                    child: myNumber != null
+                        ? Text(
+                            '$myNumber',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        : Text(
+                            channel.number?.toString() ?? '',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white54, fontSize: 16),
+                          ),
+                  ),
+                  SizedBox(width: 60, height: 38, child: NetImage(channel.logo, fit: BoxFit.contain, cacheWidth: 120)),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          channel.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 19),
+                        ),
+                        if (channel.epgChannelId != null) _NowLine(streamId: channel.id),
+                      ],
+                    ),
+                  ),
+                  if (fav)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 12),
+                      child: Icon(Icons.favorite, color: Colors.redAccent, size: 18),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          // Mouse only (long press on the remote), see BrowsePane.
+          ExcludeFocus(
+            child: IconButton(
+              tooltip: fav ? 'Quitar de favoritos' : 'Añadir a favoritos',
+              icon: Icon(fav ? Icons.favorite : Icons.favorite_border, color: fav ? Colors.redAccent : null),
+              onPressed: () =>
+                  list.toggle(ListKind.favorites, SavedItem(channelKey(channel), DateTime.now(), channel: channel)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Programa actual" with a small progress bar, from the guide.
+class _NowLine extends StatelessWidget {
+  final int streamId;
+  const _NowLine({required this.streamId});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = context.watch<EpgService>().nowNext(streamId)?.now;
+    if (now == null) return const SizedBox.shrink();
+    return Row(
+      children: [
+        SizedBox(width: 48, child: LinearProgressIndicator(value: now.progressAt(DateTime.now()), minHeight: 3)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            now.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14, color: Colors.white60),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+void channelMenu(BuildContext context, LiveChannel channel, VoidCallback play) {
+  final list = context.read<MyList>();
+  final numbers = context.read<ChannelNumbers>();
+  final fav = list.contains(ListKind.favorites, channelKey(channel));
+  final n = numbers.numberOf(channel);
+  showActionsMenu(context, channel.name, [
+    MenuAction(Icons.play_arrow, 'Ver', play),
+    MenuAction(
+      fav ? Icons.heart_broken : Icons.favorite,
+      fav ? 'Quitar de favoritos' : 'Añadir a favoritos',
+      () => list.toggle(ListKind.favorites, SavedItem(channelKey(channel), DateTime.now(), channel: channel)),
+    ),
+    MenuAction(
+      Icons.pin,
+      n == null ? 'Asignar número…' : 'Cambiar número ($n)…',
+      () => assignChannelNumber(context, channel),
+    ),
+    if (n != null) MenuAction(Icons.backspace_outlined, 'Quitar el número $n', () => numbers.removeChannel(channel)),
+  ]);
+}
+
+/// Number picker that works with a remote without digits: ±1 / ±10 buttons,
+/// or typing it with a keyboard / remote that has digits.
+Future<void> assignChannelNumber(BuildContext context, LiveChannel channel) async {
+  final numbers = context.read<ChannelNumbers>();
+  var value = numbers.numberOf(channel) ?? numbers.firstFree;
+  final ctrl = TextEditingController(text: '$value');
+  final result = await showDialog<int>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        void set(int v) => setState(() {
+          value = v.clamp(1, 9999);
+          ctrl.text = '$value';
+        });
+        final taken = numbers.channelFor(value);
+        return AlertDialog(
+          title: Text('Número para ${channel.name}', maxLines: 2, overflow: TextOverflow.ellipsis),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton(onPressed: () => set(value - 10), child: const Text('−10')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: () => set(value - 1), child: const Text('−1')),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 120,
+                      child: TvTextField(
+                        controller: ctrl,
+                        textAlign: TextAlign.center,
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800),
+                        onChanged: (t) => setState(() => value = (int.tryParse(t) ?? value).clamp(1, 9999)),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    OutlinedButton(autofocus: true, onPressed: () => set(value + 1), child: const Text('+1')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: () => set(value + 10), child: const Text('+10')),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  taken == null || taken.id == channel.id ? 'Libre' : 'Ahora es de ${taken.name}: pasará a este canal',
+                  style: TextStyle(
+                    color: taken == null || taken.id == channel.id ? Colors.white60 : Colors.orangeAccent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(context, value), child: const Text('Asignar')),
+          ],
+        );
+      },
+    ),
+  );
+  if (result != null) await numbers.assign(result, channel);
+}
+
+/// "Ver luego" and "Favoritos" toggles for detail screens.
+class MyListButtons extends StatelessWidget {
+  final String id;
+  final SavedItem Function() item;
+  const MyListButtons({super.key, required this.id, required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final list = context.watch<MyList>();
+    final later = list.contains(ListKind.later, id);
+    final fav = list.contains(ListKind.favorites, id);
+    return Wrap(
+      spacing: 12,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => list.toggle(ListKind.later, item()),
+          icon: Icon(later ? Icons.bookmark : Icons.bookmark_border, color: later ? Colors.amber : null),
+          label: Text(later ? 'En "Ver luego"' : 'Ver luego'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => list.toggle(ListKind.favorites, item()),
+          icon: Icon(fav ? Icons.favorite : Icons.favorite_border, color: fav ? Colors.redAccent : null),
+          label: Text(fav ? 'En favoritos' : 'Favorito'),
+        ),
+      ],
+    );
+  }
+}
+// --- long-press menus -----------------------------------------------------------
+
+void movieMenu(BuildContext context, VodItem item) {
+  final list = context.read<MyList>();
+  final history = context.read<WatchHistory>();
+  final client = context.read<AppState>().client!;
+  final id = movieKey(item);
+  final later = list.contains(ListKind.later, id);
+  final fav = list.contains(ListKind.favorites, id);
+  final watched = history.isWatched(id);
+  SavedItem saved() => SavedItem(id, DateTime.now(), movie: item);
+  final play = moviePlayItem(
+    client,
+    VodInfo(streamId: item.id, name: item.name, extension: item.extension ?? 'mp4', tmdbId: item.tmdbId),
+  );
+  showActionsMenu(context, item.name, [
+    MenuAction(
+      Icons.info_outline,
+      'Ver ficha',
+      () => Navigator.push(context, MaterialPageRoute(builder: (_) => MovieDetailScreen(item: item))),
+    ),
+    MenuAction(
+      later ? Icons.bookmark_remove : Icons.bookmark_add,
+      later ? 'Quitar de "Ver luego"' : 'Ver luego',
+      () => list.toggle(ListKind.later, saved()),
+    ),
+    MenuAction(
+      fav ? Icons.heart_broken : Icons.favorite,
+      fav ? 'Quitar de favoritos' : 'Añadir a favoritos',
+      () => list.toggle(ListKind.favorites, saved()),
+    ),
+    MenuAction(
+      watched ? Icons.remove_done : Icons.done_all,
+      watched ? 'Marcar como no vista' : 'Marcar como vista',
+      () => history.markWatched(play, !watched),
+    ),
+  ]);
+}
+
+void seriesMenu(BuildContext context, SeriesItem item) {
+  final list = context.read<MyList>();
+  final id = seriesKey(item);
+  final later = list.contains(ListKind.later, id);
+  final fav = list.contains(ListKind.favorites, id);
+  SavedItem saved() => SavedItem(id, DateTime.now(), series: item);
+  showActionsMenu(context, item.name, [
+    MenuAction(
+      Icons.info_outline,
+      'Ver ficha',
+      () => Navigator.push(context, MaterialPageRoute(builder: (_) => SeriesDetailScreen(item: item))),
+    ),
+    MenuAction(
+      later ? Icons.bookmark_remove : Icons.bookmark_add,
+      later ? 'Quitar de "Ver luego"' : 'Ver luego',
+      () => list.toggle(ListKind.later, saved()),
+    ),
+    MenuAction(
+      fav ? Icons.heart_broken : Icons.favorite,
+      fav ? 'Quitar de favoritos' : 'Añadir a favoritos',
+      () => list.toggle(ListKind.favorites, saved()),
+    ),
+  ]);
+}

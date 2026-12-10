@@ -1,0 +1,186 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../addons/addon.dart';
+import '../../addons/addon_manager.dart';
+import '../../addons/remote/stremio_addon.dart';
+import '../widgets/tv_text_field.dart';
+
+class AddonsScreen extends StatelessWidget {
+  const AddonsScreen({super.key});
+
+  Future<void> _install(BuildContext context) async {
+    final ctrl = TextEditingController();
+    final url = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Instalar addon'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'URL del manifest de un addon de subtítulos compatible con el protocolo de Stremio '
+                '(https://…/manifest.json o stremio://…).',
+              ),
+              TvTextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'URL'),
+                onSubmitted: (v) => Navigator.pop(context, v),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, ctrl.text), child: const Text('Instalar')),
+        ],
+      ),
+    );
+    if (url == null || url.trim().isEmpty || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final a = await context.read<AddonManager>().installRemote(url);
+      messenger.showSnackBar(SnackBar(content: Text('Instalado: ${a.name}')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mgr = context.watch<AddonManager>();
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Addons', style: Theme.of(context).textTheme.headlineSmall)),
+            FilledButton.icon(
+              onPressed: () => _install(context),
+              icon: const Icon(Icons.add),
+              label: const Text('Instalar desde URL'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        for (final a in mgr.addons)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SwitchListTile(
+                      title: Text('${a.name}  ·  v${a.version}'),
+                      subtitle: Text(
+                        [
+                          a.builtin ? 'Integrado' : (a as StremioAddon).manifestUrl,
+                          a.description,
+                          [
+                            if (a is SubtitleProvider) 'Subtítulos',
+                            if (a is RatingProvider) 'Valoraciones',
+                            if (a is MetadataProvider) 'Fichas',
+                            if (a is SkipProvider) 'Saltar intro',
+                          ].join(' · '),
+                          if (!mgr.isConfigured(a)) '⚠ Falta la API key: pulsa el botón de ajustes',
+                        ].join('\n'),
+                      ),
+                      isThreeLine: true,
+                      value: mgr.isEnabled(a),
+                      onChanged: (v) => mgr.setEnabled(a, v),
+                    ),
+                  ),
+                  if (a.settingDefs.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Ajustes',
+                      icon: const Icon(Icons.tune),
+                      onPressed: () => showDialog(
+                        context: context,
+                        builder: (_) => AddonSettingsDialog(addon: a),
+                      ),
+                    ),
+                  if (!a.builtin)
+                    IconButton(
+                      tooltip: 'Desinstalar',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => mgr.uninstall(a),
+                    ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class AddonSettingsDialog extends StatefulWidget {
+  final Addon addon;
+  const AddonSettingsDialog({super.key, required this.addon});
+
+  @override
+  State<AddonSettingsDialog> createState() => _AddonSettingsDialogState();
+}
+
+class _AddonSettingsDialogState extends State<AddonSettingsDialog> {
+  late final Map<String, TextEditingController> _text = {
+    for (final d in widget.addon.settingDefs.where((d) => d.type != AddonSettingType.toggle))
+      d.key: TextEditingController(text: widget.addon.setting(d.key)),
+  };
+  late final Map<String, bool> _toggles = {
+    for (final d in widget.addon.settingDefs.where((d) => d.type == AddonSettingType.toggle))
+      d.key: widget.addon.setting(d.key) == 'true',
+  };
+
+  Future<void> _save() async {
+    final mgr = context.read<AddonManager>();
+    for (final e in _text.entries) {
+      await mgr.setSetting(widget.addon.id, e.key, e.value.text.trim().isEmpty ? null : e.value.text.trim());
+    }
+    for (final e in _toggles.entries) {
+      await mgr.setSetting(widget.addon.id, e.key, e.value ? 'true' : 'false');
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.addon.name),
+    content: SizedBox(
+      width: 460,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, d) in widget.addon.settingDefs.indexed)
+              if (d.type == AddonSettingType.toggle)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(d.label),
+                  subtitle: d.help == null ? null : Text(d.help!),
+                  value: _toggles[d.key]!,
+                  onChanged: (v) => setState(() => _toggles[d.key] = v),
+                )
+              else
+                TvTextField(
+                  autofocus: i == 0,
+                  controller: _text[d.key],
+                  obscureText: d.type == AddonSettingType.password,
+                  decoration: InputDecoration(labelText: d.label, helperText: d.help, helperMaxLines: 2),
+                ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+      FilledButton(onPressed: _save, child: const Text('Guardar')),
+    ],
+  );
+}

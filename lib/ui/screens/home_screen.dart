@@ -1,0 +1,328 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../../addons/ratings_service.dart';
+import '../../state/app_state.dart';
+import '../../state/category_pins.dart';
+import '../../state/channel_numbers.dart';
+import '../../state/content_filter.dart';
+import '../../state/my_list.dart';
+import '../../xtream/models.dart';
+import '../catalog.dart';
+import '../widgets/brand.dart';
+import '../widgets/browse_pane.dart';
+import '../widgets/update_dialog.dart';
+import 'addons_screen.dart';
+import 'content_filter_screen.dart';
+import 'guide_screen.dart';
+import 'history_screen.dart';
+import 'home_feed_screen.dart';
+import 'my_list_screen.dart';
+import 'search_screen.dart';
+import 'settings_screen.dart';
+
+enum HomeTab { feed, search, live, guide, movies, series, myList, history, addons, settings }
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  HomeTab _tab = HomeTab.feed;
+  DateTime? _lastBack;
+  String _numBuf = '';
+  Timer? _numTimer;
+  final _railNode = FocusNode(debugLabel: 'rail', skipTraversal: true, canRequestFocus: false);
+  final _contentKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // New version on GitHub? (at most once a day, a few seconds after start)
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) checkForUpdatesQuietly(context);
+    });
+  }
+
+  @override
+  void dispose() {
+    _numTimer?.cancel();
+    _railNode.dispose();
+    super.dispose();
+  }
+
+  /// Back on the remote: first to "Inicio", then press twice to leave.
+  void _onBack() {
+    if (_tab != HomeTab.feed) {
+      setState(() => _tab = HomeTab.feed);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBack != null && now.difference(_lastBack!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBack = now;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Pulsa Atrás otra vez para salir'), duration: Duration(seconds: 2)));
+  }
+
+  // --- channel numbers typed anywhere -----------------------------------------
+
+  static final _digits = {
+    for (var i = 0; i <= 9; i++) LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + i): i,
+    for (var i = 0; i <= 9; i++) LogicalKeyboardKey(LogicalKeyboardKey.numpad0.keyId + i): i,
+  };
+
+  /// Arrows between the side menu and the section. The section has its own
+  /// focus scope (so its autofocus works) and arrows do not cross scopes by
+  /// themselves.
+  KeyEventResult? _railKeys(KeyEvent e) {
+    final f = FocusManager.instance.primaryFocus;
+    if (f == null) return null;
+    final inRail = _railNode.descendants.contains(f);
+    if (e.logicalKey == LogicalKeyboardKey.arrowLeft && !inRail) {
+      if (f.focusInDirection(TraversalDirection.left)) return KeyEventResult.handled;
+      final items = _railNode.traversalDescendants.toList();
+      if (items.isEmpty) return null;
+      items[_tab.index.clamp(0, items.length - 1)].requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.arrowRight && inRail) {
+      final ctx = _contentKey.currentContext;
+      if (ctx == null) return null;
+      final scope = FocusScope.of(ctx);
+      final target = scope.focusedChild ?? scope.traversalDescendants.where((n) => n.canRequestFocus).firstOrNull;
+      target?.requestFocus();
+      return target == null ? null : KeyEventResult.handled;
+    }
+    return null;
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final rail = _railKeys(e);
+    if (rail != null) return rail;
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    final d = _digits[e.logicalKey];
+    if (d == null) return KeyEventResult.ignored;
+    // Not while typing in a text field.
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx != null && ctx.findAncestorStateOfType<EditableTextState>() != null) return KeyEventResult.ignored;
+    _numTimer?.cancel();
+    setState(() => _numBuf = ('$_numBuf$d').substring(_numBuf.length >= 4 ? 1 : 0));
+    _numTimer = Timer(const Duration(milliseconds: 1600), _goToNumber);
+    return KeyEventResult.handled;
+  }
+
+  void _goToNumber() {
+    final n = int.tryParse(_numBuf);
+    setState(() => _numBuf = '');
+    if (n == null) return;
+    final numbers = context.read<ChannelNumbers>();
+    final app = context.read<AppState>();
+    final ch = numbers.channelFor(n);
+    if (ch == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No hay ningún canal en el $n')));
+      return;
+    }
+    final list = numbers.channels;
+    openPlayer(context, livePlaylist(app.client!, app.settings, list), list.indexWhere((c) => c.id == ch.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
+    final client = app.client!;
+    final ratings = context.read<RatingsService>();
+    final myList = context.read<MyList>();
+    final numbers = context.read<ChannelNumbers>();
+    final filter = context.watch<ContentFilter>();
+    final v = filter.version; // reload the lists when filters change
+    final pins = context.read<CategoryPins>();
+
+    final livePinned = [
+      PinnedCategory<LiveChannel>('★ Favoritos', () => myList.favoriteChannels, myList),
+      PinnedCategory<LiveChannel>('# Mis números', () => numbers.channels, numbers),
+    ];
+
+    Widget livePane({required bool guide}) {
+      final from = guideStart();
+      return BrowsePane<LiveChannel>(
+        key: ValueKey('${guide ? 'guide' : 'live'}$v'),
+        grid: false,
+        loadCategories: () async => filter.categories(CatalogKind.live, await client.liveCategories()),
+        loadItems: (id) async =>
+            filter.items(CatalogKind.live, await client.liveChannels(id), (c) => c.name, (c) => c.categoryId),
+        onManageCategories: guide ? null : () => manageCategories(context, CatalogKind.live, client.liveCategories),
+        pins: pins,
+        kind: CatalogKind.live,
+        onHideCategory: (c) => filter.toggleCategory(CatalogKind.live, c.id, true),
+        nameOf: (c) => c.name,
+        pinned: livePinned,
+        header: guide ? GuideHeader(from: from) : null,
+        itemBuilder: (context, ch, all, i) {
+          void play() => openPlayer(context, livePlaylist(client, app.settings, all), i);
+          return guide ? GuideRow(channel: ch, from: from, onPlay: play) : ChannelTile(channel: ch, onTap: play);
+        },
+      );
+    }
+
+    final Widget body = switch (_tab) {
+      HomeTab.feed => const HomeFeedScreen(),
+      HomeTab.search => const SearchScreen(),
+      HomeTab.live => livePane(guide: false),
+      HomeTab.guide => livePane(guide: true),
+      HomeTab.movies => BrowsePane<VodItem>(
+        key: ValueKey('vod$v'),
+        loadCategories: () async => filter.categories(CatalogKind.movies, await client.vodCategories()),
+        loadItems: (id) async =>
+            filter.items(CatalogKind.movies, await client.vodItems(id), (m) => m.name, (m) => m.categoryId),
+        onManageCategories: () => manageCategories(context, CatalogKind.movies, client.vodCategories),
+        pins: pins,
+        kind: CatalogKind.movies,
+        onHideCategory: (c) => filter.toggleCategory(CatalogKind.movies, c.id, true),
+        ratingFilter: RatingFilter(
+          ratingOf: (m) => ratings.cached(vodRatingRequest(m)),
+          prefetch: (items) => ratings.prefetch(items.take(400).map(vodRatingRequest)),
+          pending: () => ratings.pending,
+          listenable: ratings,
+        ),
+        nameOf: (v) => v.name,
+        sortListenable: ratings,
+        sorts: catalogSorts<VodItem>(
+          ratings: ratings,
+          request: vodRatingRequest,
+          name: (v) => v.name,
+          added: (v) => v.added,
+          year: (v) => v.year,
+          panelRating: (v) => v.rating,
+        ),
+        itemBuilder: (context, v, _, _) => MoviePoster(v),
+      ),
+      HomeTab.series => BrowsePane<SeriesItem>(
+        key: ValueKey('series$v'),
+        loadCategories: () async => filter.categories(CatalogKind.series, await client.seriesCategories()),
+        loadItems: (id) async =>
+            filter.items(CatalogKind.series, await client.seriesItems(id), (s) => s.name, (s) => s.categoryId),
+        onManageCategories: () => manageCategories(context, CatalogKind.series, client.seriesCategories),
+        pins: pins,
+        kind: CatalogKind.series,
+        onHideCategory: (c) => filter.toggleCategory(CatalogKind.series, c.id, true),
+        ratingFilter: RatingFilter(
+          ratingOf: (s) => ratings.cached(seriesRatingRequest(s)),
+          prefetch: (items) => ratings.prefetch(items.take(400).map(seriesRatingRequest)),
+          pending: () => ratings.pending,
+          listenable: ratings,
+        ),
+        nameOf: (s) => s.name,
+        sortListenable: ratings,
+        sorts: catalogSorts<SeriesItem>(
+          ratings: ratings,
+          request: seriesRatingRequest,
+          name: (s) => s.name,
+          added: (s) => s.added,
+          year: (s) => s.year,
+          panelRating: (s) => s.rating,
+        ),
+        itemBuilder: (context, s, _, _) => SeriesPoster(s),
+      ),
+      HomeTab.myList => const MyListScreen(),
+      HomeTab.history => const HistoryScreen(),
+      HomeTab.addons => const AddonsScreen(),
+      HomeTab.settings => const SettingsScreen(),
+    };
+
+    const destinations = [
+      (HomeTab.feed, Icons.home_rounded, 'Inicio'),
+      (HomeTab.search, Icons.search, 'Buscar'),
+      (HomeTab.live, Icons.live_tv, 'Directo'),
+      (HomeTab.guide, Icons.view_timeline_outlined, 'Guía'),
+      (HomeTab.movies, Icons.movie, 'Películas'),
+      (HomeTab.series, Icons.video_library, 'Series'),
+      (HomeTab.myList, Icons.bookmarks, 'Mi lista'),
+      (HomeTab.history, Icons.history, 'Historial'),
+      (HomeTab.addons, Icons.extension, 'Addons'),
+      (HomeTab.settings, Icons.settings, 'Ajustes'),
+    ];
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBack();
+      },
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _onKey,
+        child: Scaffold(
+          body: SafeArea(
+            child: Stack(
+              children: [
+                Row(
+                  children: [
+                    // Scrollable so every section fits on a TV screen.
+                    LayoutBuilder(
+                      builder: (context, c) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: c.maxHeight),
+                          child: IntrinsicHeight(
+                            child: Focus(
+                              focusNode: _railNode,
+                              child: FocusTraversalGroup(
+                                child: NavigationRail(
+                                  selectedIndex: _tab.index,
+                                  onDestinationSelected: (i) => setState(() => _tab = destinations[i].$1),
+                                  labelType: NavigationRailLabelType.all,
+                                  minWidth: 84,
+                                  leading: const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 12),
+                                    child: TripleLogo(size: 48),
+                                  ),
+                                  destinations: [
+                                    for (final d in destinations)
+                                      NavigationRailDestination(icon: Icon(d.$2), label: Text(d.$3)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const VerticalDivider(width: 1),
+                    // Each section gets a fresh focus scope, so its own autofocus (search field,
+                    // selected category, first card...) takes the focus when it opens.
+                    Expanded(
+                      child: FocusScope(
+                        key: ValueKey(_tab),
+                        autofocus: true,
+                        child: KeyedSubtree(key: _contentKey, child: body),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_numBuf.isNotEmpty)
+                  Positioned(
+                    top: 24,
+                    right: 24,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                      decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(10)),
+                      child: Text(_numBuf, style: const TextStyle(fontSize: 56, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
