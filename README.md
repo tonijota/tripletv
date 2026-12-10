@@ -1,6 +1,6 @@
 # TripleTV
 
-Reproductor de listas **Xtream Codes** (IPTV) para **Windows** y **Android TV**, hecho con Flutter y
+Reproductor de listas **Xtream Codes** (IPTV) para **Windows**, **Linux** y **Android TV**, hecho con Flutter y
 [media_kit](https://github.com/media-kit/media-kit) (libmpv).
 
 TripleTV es solo un reproductor: no incluye ninguna lista, canal ni contenido. Necesitas tu propia
@@ -23,6 +23,16 @@ La app avisa sola cuando hay una versión nueva y se actualiza desde **Ajustes �
 
 Descarga `tripletv-X.Y.Z-windows-x64.zip`, descomprímelo en una carpeta tuya (por ejemplo en
 `Documentos`, no en `Archivos de programa`, para que se pueda actualizar sola) y abre `tripletv.exe`.
+
+### Linux (64 bits)
+
+Descarga `tripletv-X.Y.Z-linux-x86_64.AppImage`, guárdalo en una carpeta tuya (por ejemplo
+`~/Aplicaciones`), márcalo como ejecutable (*Propiedades → Permisos → Permitir ejecutar*, o
+`chmod +x`) y ábrelo. Lleva dentro libmpv y ffmpeg: no hay que instalar nada.
+
+Funciona en Ubuntu 22.04 o posterior y derivadas (Linux Mint 21 y 22, Pop!_OS, Zorin…),
+Debian 12, Fedora, Arch y otras distribuciones de esa época o más nuevas. Se actualiza sola
+reemplazando el archivo.
 
 ## Funciones
 
@@ -76,6 +86,7 @@ Requiere Flutter (canal stable, la versión de `.github/workflows/release.yml`).
 
 ```powershell
 flutter run -d windows      # Windows
+flutter run -d linux        # Linux (libgtk-3-dev, libmpv-dev, clang, cmake, ninja)
 flutter run -d <id-tv>      # Android TV por adb (adb connect IP:5555)
 flutter build windows       # release
 flutter build apk --split-per-abi
@@ -87,8 +98,8 @@ flutter test
 1. Sube `version:` en `pubspec.yaml` y `kAppVersion` en `lib/state/app_state.dart` (un test
    comprueba que coinciden).
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. La GitHub Action `Release` pasa los tests, compila los APK (arm64, armv7, x64) y el zip de
-   Windows y publica la release. Las apps instaladas la ofrecerán como actualización.
+3. La GitHub Action `Release` pasa los tests, compila los APK (arm64, armv7, x64), el zip de
+   Windows y el AppImage de Linux (en Ubuntu 22.04, con `tool/package_appimage.sh`) y publica la release. Las apps instaladas la ofrecerán como actualización.
 
 Los APK se firman con la clave de los secretos `ANDROID_KEYSTORE_BASE64` y
 `ANDROID_KEYSTORE_PASSWORD`. En local se usa `android/key.properties`, que no se sube. Sin la
