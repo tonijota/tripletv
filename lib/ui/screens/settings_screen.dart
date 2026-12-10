@@ -75,15 +75,6 @@ class SettingsScreen extends StatelessWidget {
             value: s.matchFrameRate,
             onChanged: (v) => app.updateSettings(s.copyWith(matchFrameRate: v)),
           ),
-        SwitchListTile(
-          secondary: const Icon(Icons.travel_explore),
-          title: const Text('Buscar subtítulos automáticamente'),
-          subtitle: const Text(
-            'En películas y series sin subtítulos en tu idioma, los busca en los addons y carga el mejor',
-          ),
-          value: s.autoSubtitles,
-          onChanged: (v) => app.updateSettings(s.copyWith(autoSubtitles: v)),
-        ),
         ListTile(
           leading: const Icon(Icons.wallpaper),
           title: const Text('Fondo'),

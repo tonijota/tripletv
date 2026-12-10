@@ -148,7 +148,12 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                   if (i == 0) {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: Text(plot ?? '', maxLines: 5, overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        plot ?? '',
+                        maxLines: 5,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 20, height: 1.4),
+                      ),
                     );
                   }
                   final e = eps[i - 1];

@@ -60,8 +60,7 @@ reemplazando el archivo.
   - **saltar intro/créditos** (capítulos del archivo o intro marcada a mano una vez por serie);
   - botón **Volver** y, en Windows y Linux, **pantalla completa** (botón o doble clic);
   - **panel de información** del vídeo: códec, resolución, fps, frecuencia de la pantalla, decodificación por hardware, fotogramas perdidos, bitrate, audio y búfer;
-  - **búsqueda de subtítulos en addons**, y **búsqueda automática** al empezar una película o un
-    episodio si no hay subtítulos en tu idioma;
+  - **búsqueda de subtítulos en addons** a petición, desde el menú de subtítulos (no gasta cuota de las API si no la usas);
   - **salida de audio para equipos 2.0/2.1**: mezcla las pistas 5.1/7.1 a estéreo sin perder el canal central (la voz), con una opción de voz realzada y un *modo noche* que comprime el rango dinámico;
   - **reconexión automática** del directo y **siguiente episodio con cuenta atrás**;
   - zapping (↑/↓ en directo); **barra de avance** a la que se entra con ↑: con ←/→ mueves un marcador que acelera si mantienes pulsado y salta una sola vez al soltar; ±10 s y paso al siguiente episodio al acabar;

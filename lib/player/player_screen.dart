@@ -652,14 +652,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Give mpv a moment to report every embedded track.
     Future.delayed(const Duration(seconds: 2), () async {
       if (!mounted || gen != _gen) return;
-      // What was used last time wins: no new search, no quota spent.
-      if (await _restoreSubtitles(gen)) return;
-      if (mounted && gen == _gen && _settings.autoSubtitles) _autoSubtitles(gen);
+      // Restore what was used last time. Addons are only searched on request.
+      await _restoreSubtitles(gen);
     });
   }
 
   /// The subtitle (or "off") chosen the last time this item was played.
-  /// Returns true when nothing else should be searched.
+  /// Returns true when one was restored.
   Future<bool> _restoreSubtitles(int gen) async {
     final c = await SubtitleMemory.instance.get(_item.id);
     if (c == null || !mounted || gen != _gen) return false;
@@ -673,32 +672,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await _player.setSubtitleTrack(SubtitleTrack.uri(path, title: c.title ?? 'Guardados', language: c.language));
     _showToast('Subtítulos de la última vez${c.title != null ? ': ${c.title}' : ''}');
     return true;
-  }
-
-  Future<void> _autoSubtitles(int gen) async {
-    final langs = _settings.subtitleLangs;
-    if (langs.isEmpty) return;
-    bool preferred(String? code) => langs.any((l) => langMatches(code, l));
-    // Already covered: an embedded track in a preferred language (mpv selects it
-    // through `slang`) or the audio itself is in the first preferred language.
-    if (_realSubtitles.any((t) => preferred(t.language))) return;
-    if (langMatches(_track.audio.language, langs.first)) return;
-    if (!_addons.hasSubtitleProviders(_item.content)) return;
-
-    _showToast('Buscando subtítulos…');
-    try {
-      final c = await _enrichedContent();
-      final out = await _addons.search(SubtitleQuery(c, langs));
-      if (!mounted || gen != _gen) return;
-      final best = out.results.where((r) => preferred(r.language)).firstOrNull;
-      if (best == null) {
-        _showToast(out.errors.isNotEmpty ? out.errors.values.first : 'No se encontraron subtítulos');
-        return;
-      }
-      await _loadResult(best, gen: gen);
-    } catch (e) {
-      if (mounted && gen == _gen) _showToast('$e');
-    }
   }
 
   Future<void> _loadResult(SubtitleResult r, {int? gen}) async {

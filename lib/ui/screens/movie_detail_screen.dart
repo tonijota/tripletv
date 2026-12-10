@@ -180,7 +180,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                         SizedBox(width: 360, child: LinearProgressIndicator(value: history.progress(item.id))),
                       ],
                       const SizedBox(height: 24),
-                      if (plot != null) Text(plot, style: const TextStyle(height: 1.4)),
+                      if (plot != null) Text(plot, style: const TextStyle(fontSize: 20, height: 1.4)),
                       if (info.director != null || d?.director != null) ...[
                         const SizedBox(height: 16),
                         Text(

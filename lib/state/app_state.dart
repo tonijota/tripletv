@@ -19,10 +19,6 @@ class AppSettings {
   /// Preferred subtitle languages, in order (ISO 639-1).
   final List<String> subtitleLangs;
 
-  /// Search subtitles in the addons automatically when a movie/episode has none
-  /// in a preferred language.
-  final bool autoSubtitles;
-
   /// Container for live channels: `ts` or `m3u8`.
   final String liveFormat;
 
@@ -46,7 +42,6 @@ class AppSettings {
   const AppSettings({
     this.audioLangs = const ['es'],
     this.subtitleLangs = const ['es'],
-    this.autoSubtitles = true,
     this.liveFormat = 'ts',
     this.userAgent = '$kAppName/$kAppVersion',
     this.audioOutput = 'auto',
@@ -58,7 +53,6 @@ class AppSettings {
   AppSettings copyWith({
     List<String>? audioLangs,
     List<String>? subtitleLangs,
-    bool? autoSubtitles,
     String? liveFormat,
     String? userAgent,
     String? audioOutput,
@@ -68,7 +62,6 @@ class AppSettings {
   }) => AppSettings(
     audioLangs: audioLangs ?? this.audioLangs,
     subtitleLangs: subtitleLangs ?? this.subtitleLangs,
-    autoSubtitles: autoSubtitles ?? this.autoSubtitles,
     liveFormat: liveFormat ?? this.liveFormat,
     userAgent: userAgent ?? this.userAgent,
     audioOutput: audioOutput ?? this.audioOutput,
@@ -80,7 +73,6 @@ class AppSettings {
   Map<String, dynamic> toJson() => {
     'audioLangs': audioLangs,
     'subtitleLangs': subtitleLangs,
-    'autoSubtitles': autoSubtitles,
     'liveFormat': liveFormat,
     'userAgent': userAgent,
     'audioOutput': audioOutput,
@@ -95,7 +87,6 @@ class AppSettings {
     return AppSettings(
       audioLangs: l(j['audioLangs']) ?? d.audioLangs,
       subtitleLangs: l(j['subtitleLangs']) ?? d.subtitleLangs,
-      autoSubtitles: j['autoSubtitles'] as bool? ?? d.autoSubtitles,
       liveFormat: j['liveFormat'] as String? ?? d.liveFormat,
       userAgent: j['userAgent'] as String? ?? d.userAgent,
       audioOutput: j['audioOutput'] as String? ?? d.audioOutput,
