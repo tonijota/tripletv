@@ -27,10 +27,14 @@ convert "$root/assets/brand/logo_1024.png" -resize 256x256 "$work/tripletv.png"
 
 # Copies into usr/lib every library the executable and the plugins need
 # (libmpv.so.1 comes in as a dependency of the media_kit_video plugin),
-# except the base system ones (glibc, GL, X11, GTK...).
+# except the base system ones (glibc, GL, X11, GTK, ALSA...). libjack and libusb
+# are on linuxdeploy's exclude list but not every desktop has them (ffmpeg's
+# libavdevice links them), so they go in too.
 "$tools/linuxdeploy" --appdir "$app" \
   --executable "$app/usr/bin/tripletv" \
   --deploy-deps-only "$app/usr/bin/lib" \
+  --library "$(ldconfig -p | awk '/libjack.so.0 .*x86-64/ {print $NF; exit}')" \
+  --library "$(ldconfig -p | awk '/libusb-1.0.so.0 .*x86-64/ {print $NF; exit}')" \
   --desktop-file "$root/linux/packaging/tripletv.desktop" \
   --icon-file "$work/tripletv.png"
 

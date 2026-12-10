@@ -1,7 +1,9 @@
 #!/bin/sh
 # AppImage entry point: the bundled libraries (libmpv, ffmpeg...) come first.
 # media_kit opens libmpv by name with dlopen("libmpv.so"), so LD_LIBRARY_PATH
-# is what makes it find the copy inside the AppImage.
+# is what makes it find the copy inside the AppImage. usr/bin/lib holds the
+# Flutter bundle's own libraries (Dart native assets such as libcnativeapi.so
+# are also opened by name; linuxdeploy rewrote the executable's RUNPATH).
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$HERE/usr/bin/lib:$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$HERE/usr/bin/tripletv" "$@"

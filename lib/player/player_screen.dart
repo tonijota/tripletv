@@ -61,6 +61,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Desktop: media_kit's texture output. Android uses [AndroidVideoSurface]
   /// instead (the texture output shows nothing on some TVs).
   late final VideoController _video = VideoController(_player);
+  final _videoKey = GlobalKey<VideoState>();
+
+  /// Bottom OSD, measured to lift the subtitles above it while it is shown.
+  final _osdBottomKey = GlobalKey();
+  double _subLift = 0;
 
   /// Player options that must be set before the first open().
   late final Future<void> _ready;
@@ -821,6 +826,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // --- overlay & keys -----------------------------------------------------
 
+  /// Keeps the subtitles clear of the bottom controls: they move up while the
+  /// OSD is shown and back down when it hides. Runs after every frame; it only
+  /// acts when the height changes.
+  void _syncSubtitleLift() {
+    if (!mounted) return;
+    var lift = 0.0;
+    if (_overlay) {
+      final box = _osdBottomKey.currentContext?.findRenderObject() as RenderBox?;
+      // The top of the bottom OSD is 48 px of fading gradient: text over it reads fine.
+      if (box != null && box.hasSize) lift = (box.size.height - 40).clamp(0.0, double.infinity);
+    }
+    if ((lift - _subLift).abs() < 1) return;
+    _subLift = lift;
+    if (Platform.isAndroid) {
+      // mpv draws the subtitles into the video. sub-pos (% of the screen
+      // height, 100 = normal place) moves every kind: SRT, ASS and image subs
+      // (sub-margin-y leaves ASS alone).
+      final h = MediaQuery.sizeOf(context).height;
+      final native = _player.platform;
+      if (native is NativePlayer && h > 0) {
+        native.setProperty('sub-pos', '${(100 - lift / h * 100).round().clamp(0, 100)}');
+      }
+    } else {
+      _videoKey.currentState?.setSubtitleViewPadding(
+        EdgeInsets.fromLTRB(16, 0, 16, 24 + lift),
+        duration: const Duration(milliseconds: 180),
+      );
+    }
+  }
+
   void _showOverlay({bool focusButtons = true}) {
     setState(() => _overlay = true);
     if (focusButtons && _panel == _Panel.none) {
@@ -1004,6 +1039,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSubtitleLift());
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1031,6 +1067,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     AndroidVideoSurface(player: _player)
                   else
                     Video(
+                      key: _videoKey,
                       controller: _video,
                       controls: NoVideoControls,
                       subtitleViewConfiguration: const SubtitleViewConfiguration(
@@ -1256,6 +1293,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         right: 0,
         bottom: 0,
         child: Container(
+          key: _osdBottomKey,
           padding: const EdgeInsets.fromLTRB(32, 48, 32, 24),
           decoration: const BoxDecoration(
             gradient: LinearGradient(
