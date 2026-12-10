@@ -72,7 +72,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       if (!mounted) return;
       setState(() {
         _progress = null;
-        _status = Platform.isWindows ? 'Instalando y reiniciando…' : 'Abriendo el instalador…';
+        _status = Platform.isAndroid ? 'Abriendo el instalador…' : 'Instalando y reiniciando…';
       });
       final r = await Updater.install(file);
       if (!mounted) return;

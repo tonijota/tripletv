@@ -565,7 +565,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _toggleFullscreen() async {
-    if (!Platform.isWindows) return;
+    if (!Platform.isWindows && !Platform.isLinux) return;
     _fullscreen = !_fullscreen;
     DesktopWindow.setFullScreen(_fullscreen);
     setState(() {});
@@ -1363,7 +1363,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         tooltip: 'Marca dónde empieza y acaba la intro para saltarla en todos los episodios',
                         onTap: _markIntro,
                       ),
-                    if (Platform.isWindows)
+                    if (Platform.isWindows || Platform.isLinux)
                       _OsdButton(
                         icon: _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
                         tooltip: 'Pantalla completa',

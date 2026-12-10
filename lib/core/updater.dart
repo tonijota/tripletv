@@ -27,7 +27,7 @@ class UpdateInfo {
 ///
 /// Release assets are named by the release workflow:
 /// `tripletv-<version>-android-arm64.apk`, `…-android-armv7.apk` and
-/// `…-windows-x64.zip`.
+/// `…-windows-x64.zip` and `…-linux-x86_64.AppImage`.
 class Updater {
   static const _channel = MethodChannel('tripletv/update');
   static const _lastCheckKey = 'update.lastCheck';
@@ -48,6 +48,9 @@ class Updater {
   /// Name suffix of the asset for this device, or null (no self-update).
   static String? get assetSuffix {
     if (Platform.isWindows) return '-windows-x64.zip';
+    // Linux updates itself only when it runs as an AppImage (the runtime sets
+    // APPIMAGE to the file's path); a plain bundle just links to the release.
+    if (Platform.isLinux) return appImagePath != null ? '-linux-x86_64.AppImage' : null;
     if (Platform.isAndroid) {
       return switch (Abi.current()) {
         Abi.androidArm64 => '-android-arm64.apk',
@@ -57,6 +60,12 @@ class Updater {
       };
     }
     return null;
+  }
+
+  /// Path of the running AppImage, if this is one.
+  static String? get appImagePath {
+    final p = Platform.environment['APPIMAGE'];
+    return p != null && p.isNotEmpty ? p : null;
   }
 
   /// The latest release if it is newer than this build. [automatic]: at most
@@ -127,14 +136,18 @@ class Updater {
   }
 
   /// Android: opens the installer ("started") or the permission screen
-  /// ("permission"). Windows: replaces the app folder and restarts (does not
-  /// return).
+  /// ("permission"). Windows and Linux (AppImage): replace the app and
+  /// restart (do not return).
   static Future<String> install(File file) async {
     if (Platform.isAndroid) {
       return await _channel.invokeMethod<String>('installApk', file.path) ?? 'started';
     }
     if (Platform.isWindows) {
       await _installWindows(file);
+      return 'started';
+    }
+    if (Platform.isLinux && appImagePath != null) {
+      await _installAppImage(file, appImagePath!);
       return 'started';
     }
     throw UnsupportedError('Plataforma sin actualización automática');
@@ -171,6 +184,22 @@ class Updater {
       '',
     ].join('\r\n'));
     await Process.start('cmd', ['/c', script.path], mode: ProcessStartMode.detached);
+    exit(0);
+  }
+
+  /// Puts the new AppImage in place of the running one (a rename next to it,
+  /// so it is atomic; the running process keeps its open file) and starts it.
+  static Future<void> _installAppImage(File downloaded, String target) async {
+    final tmp = File('$target.new');
+    try {
+      await downloaded.copy(tmp.path);
+    } on FileSystemException {
+      throw const FileSystemException('No se puede escribir junto al AppImage: muévelo a una carpeta tuya');
+    }
+    final chmod = await Process.run('chmod', ['755', tmp.path]);
+    if (chmod.exitCode != 0) throw FileSystemException('chmod: ${chmod.stderr}', tmp.path);
+    await tmp.rename(target);
+    await Process.start(target, const [], mode: ProcessStartMode.detached);
     exit(0);
   }
 }

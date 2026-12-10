@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TripleTV
+Comment=Reproductor IPTV (Xtream Codes)
+Exec=tripletv
+Icon=tripletv
+Categories=AudioVideo;Video;Player;TV;
+Terminal=false
