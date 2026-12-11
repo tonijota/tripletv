@@ -93,6 +93,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      # flutter-action unpacks the SDK with unzip, missing on some Windows images.
+      - name: unzip
+        shell: bash
+        run: command -v unzip || choco install unzip --no-progress -y
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
