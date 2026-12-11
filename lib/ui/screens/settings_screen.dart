@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/lang.dart';
+import '../../core/vpn.dart';
 import '../../state/app_state.dart';
 import '../../state/catalog_index.dart';
 import '../../core/updater.dart' show kRepoUrl;
@@ -11,6 +12,7 @@ import '../widgets/brand.dart';
 import '../widgets/update_dialog.dart';
 import 'content_filter_screen.dart';
 import 'sync_screen.dart';
+import 'vpn_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -124,6 +126,17 @@ class SettingsScreen extends StatelessWidget {
           subtitle: const Text('Pasa listas, ajustes, historial y favoritos a otro aparato con un código'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen())),
+        ),
+        ListTile(
+          leading: const Icon(Icons.vpn_lock),
+          title: const Text('VPN (WireGuard)'),
+          subtitle: Text(
+            Vpn.instance.configured
+                ? '${kVpnModes[s.vpnMode]} · ${Vpn.instance.configName ?? ''}'
+                : 'Para cuando el operador bloquea o corta la lista: Cloudflare WARP, Proton VPN…',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VpnScreen())),
         ),
         ListTile(
           leading: const Icon(Icons.stream),

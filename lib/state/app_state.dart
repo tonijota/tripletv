@@ -39,6 +39,9 @@ class AppSettings {
   /// (smooth 23.976/25 fps playback instead of judder at 60 Hz).
   final bool matchFrameRate;
 
+  /// WireGuard tunnel: off, auto (on a connection failure) or always.
+  final String vpnMode;
+
   const AppSettings({
     this.audioLangs = const ['es'],
     this.subtitleLangs = const ['es'],
@@ -48,6 +51,7 @@ class AppSettings {
     this.nightMode = false,
     this.background = 'nebula',
     this.matchFrameRate = true,
+    this.vpnMode = 'off',
   });
 
   AppSettings copyWith({
@@ -59,6 +63,7 @@ class AppSettings {
     bool? nightMode,
     String? background,
     bool? matchFrameRate,
+    String? vpnMode,
   }) => AppSettings(
     audioLangs: audioLangs ?? this.audioLangs,
     subtitleLangs: subtitleLangs ?? this.subtitleLangs,
@@ -68,6 +73,7 @@ class AppSettings {
     nightMode: nightMode ?? this.nightMode,
     background: background ?? this.background,
     matchFrameRate: matchFrameRate ?? this.matchFrameRate,
+    vpnMode: vpnMode ?? this.vpnMode,
   );
 
   Map<String, dynamic> toJson() => {
@@ -79,6 +85,7 @@ class AppSettings {
     'nightMode': nightMode,
     'background': background,
     'matchFrameRate': matchFrameRate,
+    'vpnMode': vpnMode,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) {
@@ -93,6 +100,7 @@ class AppSettings {
       nightMode: j['nightMode'] as bool? ?? d.nightMode,
       background: j['background'] as String? ?? d.background,
       matchFrameRate: j['matchFrameRate'] as bool? ?? d.matchFrameRate,
+      vpnMode: kVpnModeKeys.contains(j['vpnMode']) ? j['vpnMode'] as String : d.vpnMode,
     );
   }
 }
@@ -201,6 +209,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 }
+
+const kVpnModeKeys = {'off', 'auto', 'always'};
 
 const kAudioOutputs = {
   'auto': 'Automática (como viene el stream)',

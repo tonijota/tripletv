@@ -49,6 +49,11 @@ reemplazando el archivo.
 - **Mi lista**: *Ver luego* (las películas se quitan solas al terminarlas) y *Favoritos*; los canales favoritos salen como categoría propia en Directo.
 - **Filtros de contenido**: ocultar categorías a mano, por patrón (`AR*`, `*ADULT*`, `/regex/`), por alfabeto (árabe, cirílico…) o por prefijo de país detectado automáticamente.
 - **Copia y sincronización** sin cuentas: código de un solo uso (cifrado AES-256, vía ntfy.sh, caduca en 3 h) o archivo.
+- **VPN WireGuard integrada** para cuando el operador bloquea o corta el servidor de la lista
+  (**Ajustes → VPN**): Cloudflare WARP con un botón (gratis, sin cuenta) o el `.conf` de Proton VPN
+  gratis o de cualquier proveedor WireGuard. Solo pasa por el túnel el tráfico de TripleTV, sin
+  drivers ni permisos de VPN del sistema. Modo *automático* (se activa sola si falla la conexión,
+  reintenta y te avisa) o *siempre*. La configuración viaja cifrada con la sincronización por código.
 - **Actualización automática** desde las releases de GitHub: aviso al abrir la app (una vez al día) o desde **Ajustes → TripleTV**; en Android abre el instalador, en Windows y en el AppImage de Linux se reemplaza y se reinicia sola.
 - Listas guardadas 12 h en el aparato para arrancar al momento (**Ajustes → Recargar listas** las descarga de nuevo); directo en MPEG-TS o HLS.
 - Fondo espacial (varias nebulosas a elegir) o liso.
@@ -87,9 +92,13 @@ Los paneles Xtream no traen la nota de IMDb: su campo `rating` suele venir de TM
 
 ## Desarrollo
 
-Requiere Flutter (canal stable, la versión de `.github/workflows/release.yml`).
+Requiere Flutter (canal stable, la versión de `.github/workflows/release.yml`) y Go 1.24+ para
+el túnel VPN (`tool/tunnel`, wireguard-go en espacio de usuario con un proxy HTTP local).
+`tool/build_tunnel.sh [windows|linux|android]` lo compila donde cada build lo recoge; sin él la
+app funciona igual, pero sin VPN.
 
 ```powershell
+tool/build_tunnel.sh        # túnel VPN (una vez, o al cambiar tool/tunnel)
 flutter run -d windows      # Windows
 flutter run -d linux        # Linux (libgtk-3-dev, libmpv-dev, clang, cmake, ninja)
 flutter run -d <id-tv>      # Android TV por adb (adb connect IP:5555)
@@ -124,6 +133,8 @@ lib/
     builtin/opensubtitles_addon.dart
     remote/stremio_addon.dart
   player/                       pantalla del reproductor y panel de búsqueda de subtítulos
+  core/vpn.dart                 túnel WireGuard: arranque, modos, Cloudflare WARP, proxy de la app
+tool/tunnel/                    tvtunnel (Go): WireGuard en espacio de usuario + proxy HTTP local
   ui/                           pantallas y widgets enfocables
 ```
 

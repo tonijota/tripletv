@@ -52,6 +52,16 @@ android {
         }
     }
 
+    // libtvtunnel.so (the VPN tunnel) is an executable: it must be extracted
+    // to nativeLibraryDir on install to be run from there.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // A Go executable, already stripped: the NDK strip must not touch it.
+            keepDebugSymbols += "**/libtvtunnel.so"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = if (storePath != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")

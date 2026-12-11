@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'addons/addon_manager.dart';
 import 'addons/ratings_service.dart';
 import 'core/desktop_window.dart';
+import 'core/vpn.dart';
 import 'state/app_state.dart';
 import 'state/catalog_index.dart';
 import 'state/category_pins.dart';
@@ -26,6 +27,11 @@ Future<void> main() async {
 
   final prefs = await SharedPreferences.getInstance();
   final app = AppState(prefs)..load();
+  // The app's WireGuard tunnel follows the VPN setting.
+  Vpn.instance.init(prefs, app.settings.vpnMode);
+  app.addListener(() {
+    if (app.settings.vpnMode != Vpn.instance.mode) Vpn.instance.setMode(app.settings.vpnMode);
+  });
   final addons = AddonManager(prefs, () => app.settings.userAgent);
   await addons.load();
   final ratings = RatingsService(addons);

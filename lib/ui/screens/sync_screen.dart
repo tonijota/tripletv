@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/vpn.dart';
 import '../../addons/addon_manager.dart';
 import '../../addons/ratings_service.dart';
 import '../../state/app_state.dart';
@@ -119,6 +120,7 @@ class _SyncScreenState extends State<SyncScreen> {
     await Future.wait([history.load(), myList.load(), ratings.load(), addons.load()]);
     filter.reload();
     numbers.reload();
+    Vpn.instance.reload(app.settings.vpnMode).ignore();
     app.dropConnection();
     nav.popUntil((r) => r.isFirst);
     // Open the list that was in use on the other device (or the only one).

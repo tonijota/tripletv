@@ -51,3 +51,7 @@ app.*.map.json
 key.properties
 *.jks
 *.keystore
+
+# tvtunnel builds (tool/build_tunnel.sh)
+/tool/tunnel/out/
+/android/app/src/main/jniLibs/*/libtvtunnel.so

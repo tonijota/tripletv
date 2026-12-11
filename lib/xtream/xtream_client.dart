@@ -6,12 +6,16 @@ import 'dart:isolate';
 import 'package:http/http.dart' as http;
 
 import '../core/json_utils.dart';
+import '../core/vpn.dart';
 import 'epg.dart';
 import 'models.dart';
 
 class XtreamException implements Exception {
   final String message;
-  XtreamException(this.message);
+
+  /// The server could not be reached (as opposed to an error it answered).
+  final bool network;
+  XtreamException(this.message, {this.network = false});
   @override
   String toString() => message;
 }
@@ -36,16 +40,27 @@ class XtreamClient {
 
   void dispose() => _http.close();
 
+  /// Automatic VPN: when the server cannot be reached, the tunnel comes up
+  /// and the request is repeated through it.
   Future<List<int>> _fetch(Map<String, String> params) async {
+    try {
+      return await _fetchOnce(params);
+    } on XtreamException catch (e) {
+      if (!e.network || !await Vpn.instance.recover()) rethrow;
+      return _fetchOnce(params);
+    }
+  }
+
+  Future<List<int>> _fetchOnce(Map<String, String> params) async {
     final uri = Uri.parse('${profile.base}/player_api.php')
         .replace(queryParameters: {'username': profile.username, 'password': profile.password, ...params});
     final http.Response res;
     try {
       res = await _http.get(uri, headers: {'User-Agent': userAgent}).timeout(const Duration(seconds: 40));
     } on TimeoutException {
-      throw XtreamException('El servidor no responde');
+      throw XtreamException('El servidor no responde', network: true);
     } catch (e) {
-      throw XtreamException('No se pudo conectar: $e');
+      throw XtreamException('No se pudo conectar: $e', network: true);
     }
     if (res.statusCode != 200) {
       throw XtreamException('Error HTTP ${res.statusCode}');

@@ -34,6 +34,8 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "matchFrameRate" -> result.success(matchFrameRate((call.arguments as Number).toDouble()))
                     "refreshRate" -> result.success(currentRefreshRate())
+                    // Where Android extracted libtvtunnel.so (the VPN tunnel binary).
+                    "nativeLibraryDir" -> result.success(applicationInfo.nativeLibraryDir)
                     else -> result.notImplemented()
                 }
             }

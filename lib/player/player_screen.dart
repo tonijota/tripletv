@@ -12,6 +12,7 @@ import '../addons/addon.dart';
 import '../addons/addon_manager.dart';
 import '../core/desktop_window.dart';
 import '../core/lang.dart';
+import '../core/vpn.dart';
 import '../state/app_state.dart';
 import '../state/channel_numbers.dart';
 import '../state/epg_service.dart';
@@ -100,6 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _gen = 0;
   ContentInfo? _enriched;
   bool _autoSubsDone = false;
+  bool _vpnTried = false;
 
   Tracks _tracks = const Tracks();
   Track _track = const Track();
@@ -213,6 +215,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.error.listen((e) {
         if (_handleAudioFilterError(e)) return;
         if (_item.isLive && _retryLive(e)) return;
+        if (!_item.isLive && _tryVpn()) return;
         setState(() => _error = e);
       }),
       _player.stream.completed.listen((c) {
@@ -306,6 +309,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_item.isLive && !retry) _history.record(_item, Duration.zero, Duration.zero);
     await _ready;
     if (!mounted) return;
+    // Through the app's WireGuard tunnel when it is up (Ajustes → VPN).
+    final proxy = Vpn.instance.proxy;
+    final native = _player.platform;
+    if (native is NativePlayer) await native.setProperty('http-proxy', proxy == null ? '' : 'http://$proxy');
     await _player.open(Media(_item.url, httpHeaders: {'User-Agent': _settings.userAgent}, start: from));
   }
 
@@ -445,6 +452,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Reopens a live channel that failed or stopped. False when giving up.
   bool _retryLive(String reason) {
+    // Automatic VPN: a second failure in a row may be the connection itself.
+    if (_retries >= 1 && _tryVpn()) return true;
     if (_retries >= _maxRetries) {
       _showToast('No se pudo recuperar la señal');
       return false;
@@ -454,6 +463,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _showToast('Reconectando… ($_retries/$_maxRetries)');
     Future.delayed(Duration(seconds: 2 * _retries), () {
       if (mounted && gen == _gen) _open(_index, retry: true);
+    });
+    return true;
+  }
+
+  /// Automatic VPN mode: brings the tunnel up once and reopens the stream
+  /// through it. False when it does not apply.
+  bool _tryVpn() {
+    final vpn = Vpn.instance;
+    if (_vpnTried || vpn.mode != 'auto' || !vpn.configured || vpn.active) return false;
+    _vpnTried = true;
+    final gen = _gen;
+    _showToast('Probando por VPN…');
+    vpn.recover().then((ok) {
+      if (!mounted || gen != _gen) return;
+      if (ok) {
+        _showToast('Conectado por VPN');
+        _open(_index, retry: true);
+      } else {
+        setState(() => _error = 'Sin conexión, y la VPN tampoco conecta: ${vpn.lastError}');
+      }
     });
     return true;
   }

@@ -98,6 +98,12 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/brand/logo_1024.png"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" RENAME "tripletv.png" COMPONENT Runtime)
 
+# The VPN tunnel (tool/build_tunnel.sh), next to the executable.
+set(TVTUNNEL "${CMAKE_CURRENT_SOURCE_DIR}/../tool/tunnel/out/linux/tvtunnel")
+if(EXISTS "${TVTUNNEL}")
+  install(PROGRAMS "${TVTUNNEL}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+endif()
+
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
