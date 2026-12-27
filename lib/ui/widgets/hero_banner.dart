@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import '../../core/net_image_cache.dart';
 import 'browse_pane.dart' show RatingBadge;
 import 'brand.dart';
 
@@ -122,10 +123,9 @@ class _HeroContentState extends State<_HeroContent> {
                       final wide = snap.data;
                       if (wide != null) {
                         // Nothing (not the placeholder icon) when it does not load.
-                        return Image.network(
-                          wide,
+                        return Image(
+                          image: ResizeImage.resizeIfNeeded(1280, null, CachedNetImage(wide)),
                           fit: BoxFit.cover,
-                          cacheWidth: 1280,
                           errorBuilder: (_, _, _) => const SizedBox.shrink(),
                           frameBuilder: (_, child, frame, sync) => AnimatedOpacity(
                             opacity: sync || frame != null ? 1 : 0,
@@ -140,10 +140,9 @@ class _HeroContentState extends State<_HeroContent> {
                         imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                         child: Opacity(
                           opacity: 0.6,
-                          child: Image.network(
-                            d.poster!,
+                          child: Image(
+                            image: ResizeImage.resizeIfNeeded(300, null, CachedNetImage(d.poster!)),
                             fit: BoxFit.cover,
-                            cacheWidth: 300,
                             errorBuilder: (_, _, _) => const SizedBox.shrink(),
                           ),
                         ),

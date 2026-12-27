@@ -206,6 +206,11 @@ class _BrowsePaneState<T> extends State<BrowsePane<T>> {
 
   FocusNode _catNode(String id) => _catNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'cat $id'));
 
+  /// Each category's pin, reached with → from its row (↑↓ stay on the rows).
+  final _pinNodes = <String, FocusNode>{};
+  FocusNode _pinNode(String id) =>
+      _pinNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'pin $id', skipTraversal: true));
+
   void _onGridFocus(bool has) {
     if (has) {
       _returnTo = _lastCategory;
@@ -243,7 +248,7 @@ class _BrowsePaneState<T> extends State<BrowsePane<T>> {
       p.listenable.removeListener(_onPinnedChanged);
     }
     _debounce?.cancel();
-    for (final n in _catNodes.values) {
+    for (final n in [..._catNodes.values, ..._pinNodes.values]) {
       n.dispose();
     }
     _catsFocus.dispose();
@@ -290,7 +295,16 @@ class _BrowsePaneState<T> extends State<BrowsePane<T>> {
 
   bool _isPinned(Category c) => widget.pins != null && widget.kind != null && widget.pins!.isPinned(widget.kind!, c.id);
 
-  void _togglePin(Category c) => widget.pins?.toggle(widget.kind!, c.id);
+  void _togglePin(Category c) {
+    widget.pins?.toggle(widget.kind!, c.id);
+    // Keep the moved row in view (pinned: it goes to the top).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = (_pinNodes[c.id] ?? _catNodes[c.id])?.context;
+      if (mounted && ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(ctx, alignment: 0.3, duration: const Duration(milliseconds: 150));
+      }
+    });
+  }
 
   void _categoryMenu(Category c) {
     final pinned = _isPinned(c);
@@ -394,53 +408,93 @@ class _BrowsePaneState<T> extends State<BrowsePane<T>> {
     final special = c.id == _allId || c.id.startsWith(_pinnedPrefix);
     final canPin = !special && widget.pins != null && widget.kind != null;
     final pinned = canPin && _isPinned(c);
-    return TvActions(
-      onTap: () => _select(c.id),
-      onLongPress: special || (!canPin && widget.onHideCategory == null) ? null : () => _categoryMenu(c),
-      child: ListTile(
-        // Start the remote on the selected category when the screen opens.
-        // (Not when opened on an item: that item takes it.)
-        autofocus: sel && widget.initialItem == null,
-        focusNode: _catNode(c.id),
-        visualDensity: VisualDensity.compact,
-        selected: sel,
-        selectedTileColor: scheme.primary.withValues(alpha: 0.15),
-        focusColor: scheme.primary.withValues(alpha: 0.35),
-        contentPadding: const EdgeInsets.only(left: 16, right: 4),
-        title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        // Mouse only: on the remote this is in the long-press menu, and an extra
-        // focus stop per row made D-pad navigation jumpy.
-        trailing: canPin
-            ? ExcludeFocus(
-                child: IconButton(
-                  tooltip: pinned ? 'Quitar chincheta' : 'Fijar arriba',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 18,
-                  icon: Icon(
-                    pinned ? Icons.push_pin : Icons.push_pin_outlined,
-                    color: pinned ? scheme.primary : Colors.white24,
-                  ),
-                  onPressed: () => _togglePin(c),
-                ),
-              )
-            : null,
+    // → on the row goes to its pin (one more → to the titles); ← comes back.
+    KeyEventResult toPin(FocusNode node, KeyEvent e) {
+      if (!canPin || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.arrowRight) {
+        return KeyEventResult.ignored;
+      }
+      if (!_catNode(c.id).hasPrimaryFocus) return KeyEventResult.ignored;
+      _pinNode(c.id).requestFocus();
+      return KeyEventResult.handled;
+    }
+
+    return Focus(
+      // Rows keep their place by category: pinned, a row moves up and the
+      // focus goes with it.
+      key: ValueKey(c.id),
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: toPin,
+      child: TvActions(
         onTap: () => _select(c.id),
-        onFocusChange: (f) {
-          if (!f) {
-            if (_focusedCategory == c.id) _focusedCategory = null;
-            return;
-          }
-          _focusedCategory = c.id;
-          _lastCategory = c.id;
-          // Load the category after resting on it, as TV launchers do; but not
-          // if the remote has already moved on (reloading the grid under the
-          // focus is what made navigation lose its place).
-          if (c.id == _allId) return;
-          _debounce?.cancel();
-          _debounce = Timer(const Duration(milliseconds: 600), () {
-            if (mounted && _focusedCategory == c.id) _select(c.id);
-          });
-        },
+        onLongPress: special || (!canPin && widget.onHideCategory == null) ? null : () => _categoryMenu(c),
+        child: ListTile(
+          // Start the remote on the selected category when the screen opens.
+          // (Not when opened on an item: that item takes it.)
+          autofocus: sel && widget.initialItem == null,
+          focusNode: _catNode(c.id),
+          visualDensity: VisualDensity.compact,
+          selected: sel,
+          selectedTileColor: scheme.primary.withValues(alpha: 0.15),
+          focusColor: scheme.primary.withValues(alpha: 0.35),
+          contentPadding: const EdgeInsets.only(left: 16, right: 4),
+          title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          // A button for the mouse and for the remote (→ from the row). Out of
+          // the ↑↓ order (skipTraversal): an extra stop per row made going down
+          // the list jumpy.
+          trailing: canPin
+              ? Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: (_, e) {
+                    final k = e.logicalKey;
+                    if (e is KeyDownEvent && k == LogicalKeyboardKey.arrowLeft) {
+                      _catNode(c.id).requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    // OK is the pin's: the row's short/long press handler is
+                    // around it and would take it.
+                    if (k == LogicalKeyboardKey.select ||
+                        k == LogicalKeyboardKey.enter ||
+                        k == LogicalKeyboardKey.numpadEnter ||
+                        k == LogicalKeyboardKey.gameButtonA) {
+                      if (e is KeyDownEvent) _togglePin(c);
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: IconButton(
+                    focusNode: _pinNode(c.id),
+                    tooltip: pinned ? 'Quitar chincheta' : 'Fijar arriba',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    focusColor: scheme.primary.withValues(alpha: 0.55),
+                    icon: Icon(
+                      pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                      color: pinned ? scheme.primary : Colors.white38,
+                    ),
+                    onPressed: () => _togglePin(c),
+                  ),
+                )
+              : null,
+          onTap: () => _select(c.id),
+          onFocusChange: (f) {
+            if (!f) {
+              if (_focusedCategory == c.id) _focusedCategory = null;
+              return;
+            }
+            _focusedCategory = c.id;
+            _lastCategory = c.id;
+            // Load the category after resting on it, as TV launchers do; but not
+            // if the remote has already moved on (reloading the grid under the
+            // focus is what made navigation lose its place).
+            if (c.id == _allId) return;
+            _debounce?.cancel();
+            _debounce = Timer(const Duration(milliseconds: 600), () {
+              if (mounted && _focusedCategory == c.id) _select(c.id);
+            });
+          },
+        ),
       ),
     );
   }
@@ -488,6 +542,13 @@ class _BrowsePaneState<T> extends State<BrowsePane<T>> {
                             // touched it.
                             padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
                             itemCount: ordered.length + 1 + p,
+                            // A row that moved (pinned) is found at its new
+                            // place, so it keeps its state and the focus.
+                            findChildIndexCallback: (key) {
+                              final id = (key as ValueKey<String>).value;
+                              final at = ordered.indexWhere((c) => c.id == id);
+                              return at >= 0 ? at + 1 + p : null;
+                            },
                             itemBuilder: (context, i) {
                               final c = i < p
                                   ? Category(_pinnedId(i), widget.pinned[i].name)

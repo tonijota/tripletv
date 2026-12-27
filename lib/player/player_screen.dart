@@ -2083,7 +2083,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Text('Sincronizar como en VLC', style: Theme.of(context).textTheme.titleSmall),
+            Text('Sincronizar', style: Theme.of(context).textTheme.titleSmall),
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 6),
               child: Text(

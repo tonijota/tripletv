@@ -182,30 +182,35 @@ class XtreamClient {
     return File('${dir.path}${Platform.pathSeparator}${name.isEmpty ? 'root' : name}.json');
   }
 
-  /// Network with a disk copy: fresh copy first, network next, stale copy if offline.
+  /// Network with a disk copy. A fresh copy is used as it is; an older one is
+  /// used too, at once, while a new one downloads in the background for next
+  /// time (waiting for tens of MB on every start felt slow); with no copy,
+  /// the network.
   Future<List<int>> _fetchCached(Map<String, String> params) async {
     final file = _diskFile(params);
     if (file != null && await file.exists()) {
-      final age = DateTime.now().difference(await file.lastModified());
-      if (age < diskFresh) {
-        try {
-          return await file.readAsBytes();
-        } catch (_) {}
-      }
+      try {
+        final age = DateTime.now().difference(await file.lastModified());
+        final bytes = await file.readAsBytes();
+        if (age >= diskFresh) unawaited(_download(params, file).then((_) {}, onError: (_) {}));
+        return bytes;
+      } catch (_) {}
     }
-    try {
-      final bytes = await _fetch(params);
-      if (file != null) {
-        try {
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes);
-        } catch (_) {}
-      }
-      return bytes;
-    } catch (e) {
-      if (file != null && await file.exists()) return file.readAsBytes();
-      rethrow;
+    return _download(params, file);
+  }
+
+  Future<List<int>> _download(Map<String, String> params, File? file) async {
+    final bytes = await _fetch(params);
+    if (file != null) {
+      try {
+        await file.parent.create(recursive: true);
+        // Whole or nothing: a half-written copy must never be read.
+        final tmp = File('${file.path}.part');
+        await tmp.writeAsBytes(bytes, flush: true);
+        await tmp.rename(file.path);
+      } catch (_) {}
     }
+    return bytes;
   }
 
   dynamic _decode(List<int> bytes) {
@@ -230,12 +235,45 @@ class XtreamClient {
     }
   }
 
+  /// Loads in progress: asked for twice at once (the home rows, the search
+  /// index and the guide all want the full lists at start), it downloads once.
+  final Map<String, Future<Object>> _loading = {};
+
   Future<T> _cached<T extends Object>(String key, Future<T> Function() load) async {
     final hit = _cache[key];
     if (hit is T) return hit;
-    final v = await load();
-    _cache[key] = v;
-    return v;
+    final pending = _loading[key];
+    if (pending != null) return await pending as T;
+    final future = load();
+    _loading[key] = future;
+    try {
+      final v = await future;
+      _cache[key] = v;
+      return v;
+    } finally {
+      _loading.remove(key);
+    }
+  }
+
+  /// One category's items, out of the full list when it is already loaded
+  /// (the search index loads it): no request, and the grid fills at once.
+  Future<List<X>> _inCategory<X extends Object>(
+    String kind,
+    String? categoryId,
+    String? Function(X) categoryOf,
+    Future<List<X>> Function() load,
+  ) {
+    final all = _cache['$kind:null'];
+    if (categoryId != null && all is List<X>) {
+      return _cached(
+        '$kind:$categoryId',
+        () async => [
+          for (final x in all)
+            if (categoryOf(x) == categoryId) x,
+        ],
+      );
+    }
+    return _cached('$kind:$categoryId', load);
   }
 
   /// Forgets the catalogue (memory and disk): the next requests go to the server.
@@ -282,14 +320,26 @@ class XtreamClient {
 
   Map<String, String> _cat(String action, String? categoryId) => {'action': action, 'category_id': ?categoryId};
 
-  Future<List<LiveChannel>> liveChannels(String? categoryId) =>
-      _cached('live:$categoryId', () => _getList(_cat('get_live_streams', categoryId), LiveChannel.fromJson));
+  Future<List<LiveChannel>> liveChannels(String? categoryId) => _inCategory(
+    'live',
+    categoryId,
+    (LiveChannel c) => c.categoryId,
+    () => _getList(_cat('get_live_streams', categoryId), LiveChannel.fromJson),
+  );
 
-  Future<List<VodItem>> vodItems(String? categoryId) =>
-      _cached('vod:$categoryId', () => _getList(_cat('get_vod_streams', categoryId), VodItem.fromJson));
+  Future<List<VodItem>> vodItems(String? categoryId) => _inCategory(
+    'vod',
+    categoryId,
+    (VodItem m) => m.categoryId,
+    () => _getList(_cat('get_vod_streams', categoryId), VodItem.fromJson),
+  );
 
-  Future<List<SeriesItem>> seriesItems(String? categoryId) =>
-      _cached('series:$categoryId', () => _getList(_cat('get_series', categoryId), SeriesItem.fromJson));
+  Future<List<SeriesItem>> seriesItems(String? categoryId) => _inCategory(
+    'series',
+    categoryId,
+    (SeriesItem s) => s.categoryId,
+    () => _getList(_cat('get_series', categoryId), SeriesItem.fromJson),
+  );
 
   Future<VodInfo> vodInfo(VodItem item) => _cached('vodinfo:${item.id}', () async {
     final j = await _get({'action': 'get_vod_info', 'vod_id': '${item.id}'}, cache: true);

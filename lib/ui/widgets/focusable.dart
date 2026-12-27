@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../core/device.dart';
+import '../../core/net_image_cache.dart';
 
 import 'tv_actions.dart';
 
@@ -132,10 +133,9 @@ class NetImage extends StatelessWidget {
     final ph = Center(child: Icon(fallback, size: 36, color: Colors.white24));
     final u = url;
     if (u == null || !u.startsWith('http')) return ph;
-    return Image.network(
-      u,
+    return Image(
+      image: ResizeImage.resizeIfNeeded(cacheWidth, null, CachedNetImage(u)),
       fit: fit,
-      cacheWidth: cacheWidth,
       errorBuilder: (_, _, _) => ph,
       loadingBuilder: (_, child, p) => p == null ? child : ph,
     );

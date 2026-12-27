@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -37,6 +39,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
 
   @override
   void dispose() {
+    _heroTimer?.cancel();
     _hero.dispose();
     super.dispose();
   }
@@ -45,7 +48,8 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     final ratings = context.read<RatingsService>();
     final genres = context.read<GenreIndex>().movie(m);
     final client = context.read<AppState>().client;
-    final info = client?.vodInfo(m);
+    // Asked for when the banner shows it, not for every card passed by.
+    final info = client == null ? null : () => client.vodInfo(m);
     final min = context.read<GenreIndex>().minutes(m);
     return HeroData(
       key: 'm:${m.id}',
@@ -58,8 +62,8 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
       imdb: ratings.cached(vodRatingRequest(m)),
       panelRating: m.rating,
       poster: m.cover,
-      loadPlot: info == null ? null : () async => (await info).plot,
-      loadBackdrop: info == null ? null : () async => (await info).backdrop,
+      loadPlot: info == null ? null : () async => (await info()).plot,
+      loadBackdrop: info == null ? null : () async => (await info()).backdrop,
     );
   }
 
@@ -77,8 +81,21 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     );
   }
 
+  Timer? _heroTimer;
+
+  /// The banner follows the focus once it rests on a card: moving along a row
+  /// changed it (details request, big image, cross-fade) for every card
+  /// passed by, and the remote felt sticky.
   void _show(HeroData d) {
-    if (_hero.value?.key != d.key) _hero.value = d;
+    _heroTimer?.cancel();
+    if (_hero.value?.key == d.key) return;
+    if (_hero.value == null) {
+      _hero.value = d;
+      return;
+    }
+    _heroTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && _hero.value?.key != d.key) _hero.value = d;
+    });
   }
 
   /// With no "Seguir viendo" or favourite channels nothing had the initial
