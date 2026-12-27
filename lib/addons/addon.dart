@@ -316,6 +316,91 @@ abstract interface class SimilarProvider {
   Future<List<SimilarGroup>> similar(SimilarQuery query);
 }
 
+/// A film or series of the release calendar (TMDB).
+class ReleaseTitle {
+  final String tmdbId;
+  final bool series;
+  final String title;
+  final String? originalTitle;
+  final String? overview;
+  final String? poster;
+  final String? backdrop;
+
+  /// The film's release, or the series' first episode.
+  final DateTime? date;
+  final double popularity;
+
+  const ReleaseTitle({
+    required this.tmdbId,
+    required this.series,
+    required this.title,
+    this.originalTitle,
+    this.overview,
+    this.poster,
+    this.backdrop,
+    this.date,
+    this.popularity = 0,
+  });
+
+  String get key => '${series ? 's' : 'm'}:$tmdbId';
+
+  Map<String, dynamic> toJson() => {
+    'id': tmdbId,
+    'series': series,
+    'title': title,
+    'original': ?originalTitle,
+    'overview': ?overview,
+    'poster': ?poster,
+    'backdrop': ?backdrop,
+    'date': ?date?.toIso8601String(),
+    'pop': popularity,
+  };
+
+  static ReleaseTitle? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String || j['title'] is! String) return null;
+    return ReleaseTitle(
+      tmdbId: j['id'] as String,
+      series: j['series'] == true,
+      title: j['title'] as String,
+      originalTitle: j['original'] as String?,
+      overview: j['overview'] as String?,
+      poster: j['poster'] as String?,
+      backdrop: j['backdrop'] as String?,
+      date: DateTime.tryParse(j['date'] as String? ?? ''),
+      popularity: (j['pop'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+/// The release calendar: [titles] out lately or coming soon (their date
+/// says which), and series with an episode this week ([airing]).
+class ReleaseLists {
+  final List<ReleaseTitle> titles;
+  final List<ReleaseTitle> airing;
+  const ReleaseLists({required this.titles, required this.airing});
+
+  Map<String, dynamic> toJson() => {
+    'titles': [for (final t in titles) t.toJson()],
+    'airing': [for (final t in airing) t.toJson()],
+  };
+
+  factory ReleaseLists.fromJson(Map<String, dynamic> j) {
+    List<ReleaseTitle> read(String k) => [for (final x in j[k] as List? ?? const []) ?ReleaseTitle.fromJson(x)];
+    return ReleaseLists(titles: read('titles'), airing: read('airing'));
+  }
+}
+
+/// Capability: what came out lately and what is coming.
+abstract interface class ReleaseProvider {
+  /// It has what it needs (a key).
+  bool get releasesReady;
+
+  /// Language and country of the calendar: another one, other lists.
+  String get releasesLocale;
+
+  Future<ReleaseLists> releases(DateTime now);
+}
+
 /// A part of the video that can be skipped.
 class SkipSegment {
   final String label; // "Saltar intro", "Saltar créditos"

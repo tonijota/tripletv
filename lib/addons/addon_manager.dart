@@ -250,6 +250,9 @@ class AddonManager extends ChangeNotifier implements AddonHost {
 
   SimilarProvider? get similarProvider => _addons.where(isActive).whereType<SimilarProvider>().firstOrNull;
 
+  ReleaseProvider? get releaseProvider =>
+      _addons.where(isActive).whereType<ReleaseProvider>().where((p) => p.releasesReady).firstOrNull;
+
   SkipProvider? get skipProvider => _addons.where(isActive).whereType<SkipProvider>().firstOrNull;
 
   Future<SearchOutcome> search(SubtitleQuery q) async {

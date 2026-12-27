@@ -11,13 +11,15 @@ import '../../state/channel_numbers.dart';
 import '../../state/epg_service.dart';
 import '../../core/device.dart';
 import '../../state/genre_index.dart';
+import '../../state/releases.dart';
 import '../../state/reminders.dart';
 import '../../state/my_list.dart';
 import '../../state/watch_history.dart';
 import '../../xtream/models.dart';
 import '../catalog.dart';
-import '../widgets/browse_pane.dart' show cleanCardTitle;
+import '../widgets/browse_pane.dart' show PosterCard, cleanCardTitle;
 import '../widgets/focusable.dart';
+import '../release_dialogs.dart';
 import '../widgets/hero_banner.dart';
 
 /// "Para ti": the start screen. Rows of what is most likely wanted now.
@@ -39,6 +41,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
 
   @override
   void dispose() {
+    _index.removeListener(_reload);
     _heroTimer?.cancel();
     _hero.dispose();
     super.dispose();
@@ -124,8 +127,21 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
   @override
   void initState() {
     super.initState();
-    final index = context.read<CatalogIndex>();
-    _catalog = _load(index);
+    _index = context.read<CatalogIndex>()..addListener(_reload);
+    _catalog = _load(_index);
+    // A day may have passed since the last look at the calendar.
+    unawaited(context.read<Releases>().update());
+  }
+
+  late final CatalogIndex _index;
+
+  /// The list was renewed while this was open: the rows follow (the old ones
+  /// stay until the new ones are ready).
+  void _reload() {
+    if (!mounted || context.read<AppState>().client == null) return;
+    setState(() {
+      _catalog = _load(_index);
+    });
   }
 
   static Future<(IndexedCatalog<VodItem>, IndexedCatalog<SeriesItem>)> _load(CatalogIndex index) async =>
@@ -171,6 +187,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     final ratings = context.watch<RatingsService>();
     final genreIndex = context.watch<GenreIndex>();
     final reminders = context.watch<Reminders>().upcoming;
+    final releases = context.watch<Releases>();
     final app = context.read<AppState>();
 
     // One card per series: its most recent episode (entries are newest first).
@@ -319,6 +336,8 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
           final best = recentMovies.where((m) => (ratings.cached(vodRatingRequest(m)) ?? 0) >= 7.0).toList()
             ..sort((a, b) => ratings.cached(vodRatingRequest(b))!.compareTo(ratings.cached(vodRatingRequest(a))!));
 
+          final premieres = releases.available ? releases.matches.movies : _byYear(recentMovies);
+          rows.addAll(_releaseRows(releases, premieres));
           if (best.isNotEmpty) {
             rows.add(
               _Row(
@@ -345,7 +364,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
                   ),
           );
           if (_hero.value == null && recentMovies.isNotEmpty) {
-            final first = best.isNotEmpty ? best.first : recentMovies.first;
+            final first = premieres.firstOrNull ?? best.firstOrNull ?? recentMovies.first;
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && _hero.value == null) _show(_movieHero(first));
             });
@@ -520,6 +539,77 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     width: _posterW,
     child: MoviePoster(m, onFocused: () => _show(_movieHero(m))),
   );
+
+  /// Without TMDB's calendar: added in the last two weeks and of this year or
+  /// the one before (providers also add old films by the hundred).
+  static List<VodItem> _byYear(List<VodItem> recent) {
+    final now = DateTime.now();
+    return Releases.oneOfEach(
+      recent.where((m) => m.added != null && now.difference(m.added!).inDays < 14 && (m.year ?? 0) >= now.year - 1),
+      'es',
+    ).take(40).toList();
+  }
+
+  Widget _seriesRow(String title, IconData icon, List<SeriesItem> list) => _Row(
+    title: title,
+    icon: icon,
+    children: [
+      for (final s in list)
+        SizedBox(
+          width: _posterW,
+          child: SeriesPoster(s, onFocused: () => _show(_seriesHero(s))),
+        ),
+    ],
+  );
+
+  /// The premieres the list already has, and what is coming.
+  List<Widget> _releaseRows(Releases releases, List<VodItem> premieres) {
+    final m = releases.matches;
+    final followed = releases.followed;
+    final waiting = {for (final t in followed) t.key};
+    // By date, waited for or not: marking one must not move it from under the focus.
+    final coming = [...followed, ...m.upcoming.where((t) => !waiting.contains(t.key))]
+      ..sort((a, b) => (a.date ?? DateTime(9999)).compareTo(b.date ?? DateTime(9999)));
+    final now = DateTime.now();
+    return [
+      if (premieres.isNotEmpty)
+        _Row(
+          title: releases.available ? 'Lo más esperado, ya disponible' : 'Estrenos',
+          icon: Icons.local_fire_department_outlined,
+          children: [for (final x in premieres) _moviePoster(x)],
+        ),
+      if (m.newSeries.isNotEmpty) _seriesRow('Series nuevas', Icons.fiber_new_outlined, m.newSeries),
+      if (m.episodes.isNotEmpty) _seriesRow('Con episodio nuevo esta semana', Icons.live_tv, m.episodes),
+      if (coming.isNotEmpty)
+        _Row(
+          title: 'Próximamente',
+          icon: Icons.event_outlined,
+          children: [
+            for (final t in coming)
+              SizedBox(
+                width: _posterW,
+                child: PosterCard(
+                  title: t.title,
+                  image: t.poster,
+                  subtitle: releaseDay(t.date, now),
+                  tag: waiting.contains(t.key) ? 'Te avisaremos' : null,
+                  onTap: () => showUpcoming(context, t),
+                  onFocused: () => _show(
+                    HeroData(
+                      key: 'up:${t.key}',
+                      title: t.title,
+                      meta: '${t.series ? 'Serie' : 'Película'} · Estreno: ${releaseDay(t.date, now)}',
+                      plot: t.overview ?? '',
+                      poster: t.poster,
+                      backdrop: t.backdrop,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+    ];
+  }
 
   /// Rows made from the newest films' genres and running times: what suits
   /// the time of day, the most common genres, and short ones.

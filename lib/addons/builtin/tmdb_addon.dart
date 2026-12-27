@@ -6,7 +6,7 @@ import '../addon.dart';
 /// The Movie Database (themoviedb.org): synopsis in the user's language, cast,
 /// backdrop, trailer and the exact IMDb id (which makes ratings and subtitle
 /// searches far more accurate than matching by title).
-class TmdbAddon extends Addon implements MetadataProvider, IdResolver {
+class TmdbAddon extends Addon implements MetadataProvider, IdResolver, ReleaseProvider {
   @override
   String get id => 'builtin.tmdb';
   @override
@@ -111,6 +111,97 @@ class TmdbAddon extends Addon implements MetadataProvider, IdResolver {
       runtimeMinutes: runtime,
       tmdbRating: asDouble(j['vote_average']),
       trailerUrl: trailer == null ? null : 'https://www.youtube.com/watch?v=$trailer',
+    );
+  }
+
+  @override
+  bool get releasesReady => setting('apiKey').trim().isNotEmpty;
+
+  @override
+  String get releasesLocale => _lang;
+
+  // News, soaps and talk shows are on every day: not what one waits for.
+  static const _dailyTv = {10763, 10766, 10767};
+
+  /// Films out in the last 120 days (they reach the lists weeks after the
+  /// cinema), series begun in the last 60, what comes in the next 60 days and
+  /// the series with an episode this week: 11 requests.
+  @override
+  Future<ReleaseLists> releases(DateTime now) async {
+    String day(int offset) => DateTime.utc(now.year, now.month, now.day + offset).toIso8601String().substring(0, 10);
+    final parts = _lang.split('-');
+    final region = parts.length > 1 ? parts.last.toUpperCase() : null;
+
+    Future<List<ReleaseTitle>> discover(bool series, int pages, Map<String, String> params) async {
+      final out = <ReleaseTitle>[];
+      for (var page = 1; page <= pages; page++) {
+        final j = await _get('/discover/${series ? 'tv' : 'movie'}', {
+          'language': _lang,
+          'sort_by': 'popularity.desc',
+          'include_adult': 'false',
+          'page': '$page',
+          ...params,
+        });
+        for (final r in asList(j['results']).map(asMap)) {
+          if (series && asList(r['genre_ids']).any((g) => _dailyTv.contains(asInt(g)))) continue;
+          final t = releaseTitle(r, series: series);
+          if (t != null) out.add(t);
+        }
+        if (page >= (asInt(j['total_pages']) ?? 1)) break;
+      }
+      return out;
+    }
+
+    Future<List<ReleaseTitle>> films(int from, int to, int pages) => discover(false, pages, {
+      // Dates of the user's country: cinema, digital, disc.
+      'region': ?region,
+      'with_release_type': '2|3|4|5',
+      'release_date.gte': day(from),
+      'release_date.lte': day(to),
+      // Not an old film back in cinemas.
+      'primary_release_date.gte': day(-365),
+    });
+    Future<List<ReleaseTitle>> newSeries(int from, int to, int pages) =>
+        discover(true, pages, {'first_air_date.gte': day(from), 'first_air_date.lte': day(to)});
+
+    final all = await Future.wait([
+      films(-120, 0, 3),
+      films(1, 60, 2),
+      newSeries(-60, 0, 2),
+      newSeries(1, 60, 1),
+      discover(true, 3, {'air_date.gte': day(-6), 'air_date.lte': day(0)}),
+    ]);
+    final seen = <String>{};
+    return ReleaseLists(
+      titles: [
+        for (final l in all.take(4))
+          for (final t in l)
+            if (t.date != null && seen.add(t.key)) t,
+      ],
+      airing: all.last,
+    );
+  }
+
+  /// A result of a TMDB list.
+  static ReleaseTitle? releaseTitle(Map<String, dynamic> r, {required bool series}) {
+    final id = asStr(r['id']);
+    final title = asStr(r[series ? 'name' : 'title']);
+    if (id == null || title == null) return null;
+    String? img(String field, String size) {
+      final p = asStr(r[field]);
+      return p == null ? null : '$_img/$size$p';
+    }
+
+    return ReleaseTitle(
+      tmdbId: id,
+      series: series,
+      title: title,
+      originalTitle: asStr(r[series ? 'original_name' : 'original_title']),
+      overview: asStr(r['overview']),
+      poster: img('poster_path', 'w342'),
+      backdrop: img('backdrop_path', 'w1280'),
+      date: DateTime.tryParse(asStr(r[series ? 'first_air_date' : 'release_date']) ?? ''),
+      popularity: asDouble(r['popularity']) ?? 0,
     );
   }
 

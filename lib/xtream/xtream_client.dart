@@ -192,11 +192,40 @@ class XtreamClient {
       try {
         final age = DateTime.now().difference(await file.lastModified());
         final bytes = await file.readAsBytes();
-        if (age >= diskFresh) unawaited(_download(params, file).then((_) {}, onError: (_) {}));
+        if (age >= diskFresh) unawaited(_renew(params, file, bytes.length));
         return bytes;
       } catch (_) {}
     }
     return _download(params, file);
+  }
+
+  /// Called when a full list renewed in the background differs from the saved
+  /// one in use: asking for it again gives the new one.
+  void Function()? onFresh;
+
+  static const _fullLists = {'get_live_streams': 'live', 'get_vod_streams': 'vod', 'get_series': 'series'};
+
+  Future<void> _renew(Map<String, String> params, File file, int oldLength) async {
+    try {
+      final bytes = await _download(params, file);
+      // A title added or gone changes the size; comparing tens of MB does not pay.
+      if (bytes.length == oldLength || params.containsKey('category_id')) return;
+      final action = params['action'];
+      if (action == null) return;
+      final kind = _fullLists[action];
+      final key = kind == null ? action : '$kind:null';
+      // The old copy may still be being read: let it finish, then drop it.
+      try {
+        await _loading[key];
+      } catch (_) {}
+      await Future<void>.delayed(Duration.zero);
+      if (kind == null) {
+        if (action.endsWith('_categories')) _cache.remove(key);
+        return;
+      }
+      _cache.removeWhere((k, _) => k.startsWith('$kind:'));
+      onFresh?.call();
+    } catch (_) {}
   }
 
   Future<List<int>> _download(Map<String, String> params, File? file) async {

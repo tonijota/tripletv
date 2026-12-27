@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' hide Category;
@@ -14,7 +15,7 @@ class IndexedCatalog<T> {
   final List<T> items;
   final List<String> _names; // normalised full names, for substring search
   final Map<String, List<int>> _byTitle; // titleKey(clean title) -> indices
-  final Map<String, int> _byTmdb;
+  final Map<String, List<int>> _byTmdb;
   final List<int?> _years;
 
   IndexedCatalog._(this.items, this._names, this._byTitle, this._byTmdb, this._years);
@@ -39,11 +40,28 @@ class IndexedCatalog<T> {
       if (year == null || _years[i] == null || (_years[i]! - year).abs() <= 1) items[i],
   ];
 
+  /// Every copy of a work known by its TMDB id and [titles]: those with that
+  /// id, and those without one and the same title and year (±1).
+  List<T> copiesOf(String tmdbId, Iterable<String> titles, int? year, String? Function(T) tmdbOf) {
+    final out = <int>{...?_byTmdb[tmdbId]};
+    for (final t in titles) {
+      final key = titleKey(t);
+      if (key.isEmpty) continue; // a title in another script
+      for (final i in _byTitle[key] ?? const <int>[]) {
+        final own = tmdbOf(items[i]);
+        if (own != null && own != '0') continue; // the same (already in) or another work
+        final y = _years[i];
+        if (year == null || y == null || (y - year).abs() <= 1) out.add(i);
+      }
+    }
+    return [for (final i in out) items[i]];
+  }
+
   /// The catalogue entry for a work found elsewhere (TMDB...): by TMDB id when
   /// the panel has it, otherwise by title (any of [titles]) and year (±1).
   T? match({String? tmdbId, required Iterable<String> titles, int? year}) {
     if (tmdbId != null) {
-      final i = _byTmdb[tmdbId];
+      final i = _byTmdb[tmdbId]?.first;
       if (i != null) return items[i];
     }
     for (final t in titles) {
@@ -74,7 +92,17 @@ class CatalogIndex extends ChangeNotifier {
   Future<IndexedCatalog<VodItem>>? _movies;
   Future<IndexedCatalog<SeriesItem>>? _series;
 
+  Timer? _freshTimer;
+
+  /// The lists renewed in the background are in: build the indexes on them
+  /// (once for films and series, which arrive one after the other).
+  void _onFresh() {
+    _freshTimer?.cancel();
+    _freshTimer = Timer(const Duration(seconds: 4), invalidate);
+  }
+
   void _check() {
+    app.client?.onFresh = _onFresh;
     final k = '${app.active?.id}|${filter.version}|${identityHashCode(app.client)}';
     if (k != _key) {
       _key = k;
@@ -143,14 +171,14 @@ class CatalogIndex extends ChangeNotifier {
     final names = [for (final i in items) name(i)];
     final p = names.length < 2000 ? _prepare(names) : await Isolate.run(() => _prepare(names));
     final byTitle = <String, List<int>>{};
-    final byTmdb = <String, int>{};
+    final byTmdb = <String, List<int>>{};
     final years = List<int?>.filled(items.length, null);
     for (var i = 0; i < items.length; i++) {
       // Breathe every few thousand: this runs on the UI isolate.
       if (i % 4000 == 3999) await Future<void>.delayed(Duration.zero);
       if (p.keys[i].isNotEmpty) byTitle.putIfAbsent(p.keys[i], () => []).add(i);
       final t = tmdb(items[i]);
-      if (t != null) byTmdb.putIfAbsent(t, () => i);
+      if (t != null) byTmdb.putIfAbsent(t, () => []).add(i);
       years[i] = year(items[i]) ?? p.years[i];
     }
     return IndexedCatalog._(items, p.norm, byTitle, byTmdb, years);

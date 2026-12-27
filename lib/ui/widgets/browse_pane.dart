@@ -982,6 +982,12 @@ class PosterCard extends StatelessWidget {
   /// Short status for series ("3 vistos").
   final String? statusLabel;
 
+  /// Why it stands out ("Estreno"), at the bottom left of the cover.
+  final String? tag;
+
+  /// Instead of the year and genres, on the line below the title.
+  final String? subtitle;
+
   /// In "Ver luego" / favourites.
   final bool later;
   final bool favorite;
@@ -1019,6 +1025,8 @@ class PosterCard extends StatelessWidget {
     this.watched = false,
     this.progress,
     this.statusLabel,
+    this.tag,
+    this.subtitle,
     this.later = false,
     this.favorite = false,
     this.onLongPress,
@@ -1036,6 +1044,7 @@ class PosterCard extends StatelessWidget {
   String get _shownTitle => cleanCardTitle(title, year);
 
   String get _yearLine =>
+      subtitle ??
       [if (year != null) '$year', if (genres != null && genres!.isNotEmpty) genres!.take(2).join(', ')].join(' · ');
 
   @override
@@ -1105,6 +1114,19 @@ class PosterCard extends StatelessWidget {
                     radius: 12,
                     backgroundColor: Colors.green,
                     child: Icon(Icons.check, size: 16, color: Colors.white),
+                  ),
+                ),
+              if (tag != null && statusLabel == null && !watched)
+                Positioned(
+                  left: 6,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(color: Colors.amber, borderRadius: BorderRadius.circular(4)),
+                    child: Text(
+                      tag!,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black),
+                    ),
                   ),
                 ),
               if (statusLabel != null)

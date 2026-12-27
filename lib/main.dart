@@ -22,7 +22,9 @@ import 'state/channel_numbers.dart';
 import 'state/epg_service.dart';
 import 'state/genre_index.dart';
 import 'state/progress_sync.dart';
+import 'state/releases.dart';
 import 'state/reminders.dart';
+import 'ui/release_dialogs.dart';
 import 'ui/reminder_notice.dart';
 import 'state/content_filter.dart';
 import 'state/my_list.dart';
@@ -80,6 +82,7 @@ Future<void> main() async {
   final epg = EpgService(app);
   final genres = GenreIndex(app);
   final reminders = Reminders(prefs)..onDue = showReminderNotice;
+  final releases = Releases(prefs, addons, app, catalogIndex)..onArrived = showArrivals;
   // History and lists are kept per Xtream list.
   app.addListener(() {
     history.setProfile(app.active?.id);
@@ -88,6 +91,7 @@ Future<void> main() async {
     pins.setProfile(app.active?.id);
     numbers.setProfile(app.active?.id);
     reminders.setProfile(app.active?.id);
+    releases.setProfile(app.active?.id);
   });
   // A finished movie leaves "Ver luego".
   history.addListener(() {
@@ -112,6 +116,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: epg),
         ChangeNotifierProvider.value(value: genres),
         ChangeNotifierProvider.value(value: reminders),
+        ChangeNotifierProvider.value(value: releases),
         ChangeNotifierProvider.value(value: progressSync),
       ],
       child: const TripleTvApp(),

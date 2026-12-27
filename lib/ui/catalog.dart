@@ -13,6 +13,7 @@ import '../state/catalog_index.dart';
 import '../state/channel_numbers.dart';
 import '../state/epg_service.dart';
 import '../state/my_list.dart';
+import '../state/releases.dart';
 import '../state/watch_history.dart';
 import '../xtream/models.dart';
 import '../xtream/xtream_client.dart';
@@ -359,6 +360,7 @@ class MoviePoster extends StatelessWidget {
       imdb: ratings.get(req),
       loadingRating: ratings.isPending(req),
       panelRating: item.rating,
+      tag: context.select<Releases, bool>((r) => r.matches.movieIds.contains(item.id)) ? 'Estreno' : null,
       watched: history.isWatched(id),
       progress: history.isInProgress(id) ? history.progress(id) : null,
       later: list.contains(ListKind.later, id),
@@ -394,6 +396,7 @@ class SeriesPoster extends StatelessWidget {
       imdb: ratings.get(req),
       loadingRating: ratings.isPending(req),
       panelRating: item.rating,
+      tag: context.select<Releases, String?>((r) => r.matches.seriesLabels[item.id]),
       statusLabel: state.started ? (state.watchedEpisodes > 0 ? '${state.watchedEpisodes} vistos' : 'Empezada') : null,
       later: list.contains(ListKind.later, seriesKey(item)),
       favorite: list.contains(ListKind.favorites, seriesKey(item)),
