@@ -660,6 +660,17 @@ class XtreamClient {
   /// use (another device watching).
   static bool isConnectionLimit(int? status) => const {429, 456, 458, 460}.contains(status);
 
+  static final _ownUrl = RegExp(r'^https?://[^/]+/(live|movie|series)/[^/]+/[^/]+/(([^/?.]+)\.[^/?]+)$');
+
+  /// A stream address saved earlier (history) for the item [itemId], with the
+  /// server, user and password of now: they change when a subscription is
+  /// renewed as another account. Anything else is left as it is.
+  String currentUrl(String itemId, String url) {
+    final m = _ownUrl.firstMatch(url);
+    if (m == null || itemId.length < 3 || itemId.substring(2) != m[3]) return url;
+    return '$_base/${m[1]}/$_auth/${m[2]}';
+  }
+
   String liveUrl(LiveChannel c, {String format = 'ts'}) => '$_base/live/$_auth/${c.id}.$format';
 
   String movieUrl(int streamId, String ext) => '$_base/movie/$_auth/$streamId.$ext';

@@ -82,6 +82,22 @@ class PlayItem {
           source: source ?? SavedSource('', url, headers),
         );
 
+  /// The same item at another address of its list.
+  PlayItem withUrl(String url) => url == this.url
+      ? this
+      : PlayItem(
+          id: id,
+          url: url,
+          title: title,
+          content: content.copyWith(streamUrl: url),
+          logo: logo,
+          seriesId: seriesId,
+          fromSource: fromSource,
+          listUrl: listUrl,
+          headers: headers,
+          source: source,
+        );
+
   bool get isLive => content.kind == ContentKind.live;
 
   Map<String, dynamic> toJson() => {

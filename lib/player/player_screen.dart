@@ -102,7 +102,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late int _index = widget.initialIndex;
 
   /// The list being zapped through (can change when jumping by channel number).
-  late List<PlayItem> _playlist = widget.playlist;
+  late List<PlayItem> _playlist = [for (final i in widget.playlist) _current(i)];
   PlayItem get _item => _playlist[_index];
 
   /// Live: automatic reconnection.
@@ -786,6 +786,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (s == null || !mounted) return;
     _playlist = [..._playlist]..[_index] = withSource(_item, s);
     _open(_index, retry: true);
+  }
+
+  /// An item from the history carries the address it was played from, which
+  /// may have another user and password by now.
+  PlayItem _current(PlayItem item) {
+    final client = context.read<AppState>().client;
+    return client == null || item.fromSource ? item : item.withUrl(client.currentUrl(item.id, item.url));
   }
 
   /// [url] on the list's current address: the playlist was built before the
