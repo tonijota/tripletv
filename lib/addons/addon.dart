@@ -330,6 +330,9 @@ class ReleaseTitle {
   final DateTime? date;
   final double popularity;
 
+  /// The language it was made in ("ko", "hi"), for the content filters.
+  final String? language;
+
   const ReleaseTitle({
     required this.tmdbId,
     required this.series,
@@ -340,6 +343,7 @@ class ReleaseTitle {
     this.backdrop,
     this.date,
     this.popularity = 0,
+    this.language,
   });
 
   String get key => '${series ? 's' : 'm'}:$tmdbId';
@@ -354,6 +358,7 @@ class ReleaseTitle {
     'backdrop': ?backdrop,
     'date': ?date?.toIso8601String(),
     'pop': popularity,
+    'lang': ?language,
   };
 
   static ReleaseTitle? fromJson(Object? j) {
@@ -368,6 +373,7 @@ class ReleaseTitle {
       backdrop: j['backdrop'] as String?,
       date: DateTime.tryParse(j['date'] as String? ?? ''),
       popularity: (j['pop'] as num?)?.toDouble() ?? 0,
+      language: j['lang'] as String?,
     );
   }
 }

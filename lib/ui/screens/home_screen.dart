@@ -295,6 +295,7 @@ class _HomeScreenState extends State<HomeScreen> {
             await client.liveChannels(id),
             (c) => c.name,
             (c) => c.categoryId,
+            categories: id == null ? await client.liveCategories() : const [],
           );
           if (!guide) return items;
           await epg.loadSources();

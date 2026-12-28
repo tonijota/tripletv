@@ -59,12 +59,14 @@ class Releases extends ChangeNotifier {
   final CatalogIndex index;
 
   Releases(this.prefs, this.addons, this.app, this.index) {
+    prefs.remove('releases').ignore();
     _load();
     index.addListener(_schedule);
     addons.addListener(_onAddons);
   }
 
-  static const _key = 'releases';
+  // '.2': with each title's language ('releases', up to 1.3.0, had none).
+  static const _key = 'releases.2';
   static const _followKey = 'releases.follow';
   static const _maxAge = Duration(hours: 24);
 
@@ -204,7 +206,14 @@ class Releases extends ChangeNotifier {
     final language = _locale ?? 'es';
     matches = lists == null || addons.releaseProvider == null
         ? const ReleaseMatches()
-        : matchReleases(lists, movies, series, now, language: language);
+        : matchReleases(
+            lists,
+            movies,
+            series,
+            now,
+            language: language,
+            hides: (t) => index.filter.hidesLanguage(t.language),
+          );
     _arrived = arrivals(followed, movies, series, now, language: language);
     notifyListeners();
     _tell();
@@ -342,6 +351,7 @@ class Releases extends ChangeNotifier {
     IndexedCatalog<SeriesItem> series,
     DateTime now, {
     required String language,
+    bool Function(ReleaseTitle)? hides,
   }) {
     final today = DateTime(now.year, now.month, now.day);
     // Added within [days] (its newest copy); unknown counts.
@@ -365,7 +375,7 @@ class Releases extends ChangeNotifier {
     final byPopularity = [...lists.titles]..sort((a, b) => b.popularity.compareTo(a.popularity));
     for (final t in byPopularity) {
       final date = t.date;
-      if (date == null) continue;
+      if (date == null || (hides?.call(t) ?? false)) continue;
       final age = today.difference(date).inDays;
       if (t.series) {
         final copies = _seriesCopies(series, t, now);
@@ -389,6 +399,7 @@ class Releases extends ChangeNotifier {
     }
     final airing = [...lists.airing]..sort((a, b) => b.popularity.compareTo(a.popularity));
     for (final t in airing) {
+      if (hides?.call(t) ?? false) continue;
       // Copies the provider touched lately: the episode is likely there.
       final copies = _seriesCopies(series, t, now).where((s) => lately([s.added], 10)).toList();
       final pick = _bestSeries(copies, language);

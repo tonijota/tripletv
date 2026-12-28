@@ -65,6 +65,54 @@ void main() {
     expect(r.upcoming, isEmpty);
   });
 
+  test('what the content filters hide is not among the premieres', () async {
+    ReleaseTitle t(String id, bool series, DateTime date, String language) => ReleaseTitle(
+      tmdbId: id,
+      series: series,
+      title: 'T$id',
+      date: date,
+      overview: 'x',
+      poster: 'x',
+      language: language,
+    );
+    final soon = DateTime(2027, 1, 20);
+    final r = Releases.matchReleases(
+      ReleaseLists(
+        titles: [
+          t('1', false, ago(5), 'hi'),
+          t('2', false, ago(5), 'en'),
+          t('3', false, soon, 'ko'),
+          t('4', false, soon, 'es'),
+        ],
+        airing: [t('5', true, ago(300), 'ko'), t('6', true, ago(300), 'en')],
+      ),
+      await CatalogIndex.buildIndex(
+        [
+          VodItem(id: 1, name: 'NF - T1', tmdbId: '1', added: ago(1)),
+          VodItem(id: 2, name: 'NF - T2', tmdbId: '2', added: ago(1)),
+        ],
+        (m) => m.name,
+        (m) => m.tmdbId,
+        (m) => m.year,
+      ),
+      await CatalogIndex.buildIndex(
+        [
+          SeriesItem(id: 5, name: 'T5', tmdbId: '5', added: ago(1)),
+          SeriesItem(id: 6, name: 'T6', tmdbId: '6', added: ago(1)),
+        ],
+        (s) => s.name,
+        (s) => s.tmdbId,
+        (s) => s.year,
+      ),
+      now,
+      language: 'es-ES',
+      hides: (t) => const {'hi', 'ko'}.contains(ReleaseTitle.fromJson(t.toJson())!.language),
+    );
+    expect(r.movies.map((m) => m.id), [2]);
+    expect(r.upcoming.map((t) => t.tmdbId), ['4']);
+    expect(r.episodes.map((s) => s.id), [6]);
+  });
+
   test('coming: only what the list does not have, by date', () async {
     final r = await match(
       ReleaseLists(

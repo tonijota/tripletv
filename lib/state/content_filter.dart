@@ -38,6 +38,52 @@ String? countryPrefix(String name) {
   return m.group(1);
 }
 
+/// Tags with several parts: "4K-DE - ", "IN-KD: ", "[BE-NL]", "AR-SUBS - ".
+/// Joined by hyphens only: spaces would take titles in capitals for tags.
+final _compoundRe = RegExp(r'^\s*[\[|(]?\s*([A-Z0-9]{2,6}(?:[-+][A-Z0-9]{1,6}){1,3})\s*(?:[\]|)]|[-:|•]\s)');
+const _quality = {'4K', '8K', 'UHD', 'FHD', 'HD', 'SD', 'HDR', 'DV', 'HEVC'};
+
+/// The country in a tag of several parts: the first one that is not a quality
+/// ("4K-FR-HDR" is FR, "AR-SUBS" is AR).
+String? compoundPrefix(String name) =>
+    _compoundRe.firstMatch(name)?.group(1)!.split(RegExp('[-+]')).where((p) => !_quality.contains(p)).firstOrNull;
+
+const _indic = {'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ne', 'si'};
+
+/// Languages (TMDB's codes) of the productions behind each writing system.
+const _scriptLanguages = {
+  'arabic': {'ar', 'fa', 'ur', 'ps', 'ku'},
+  'cyrillic': {'ru', 'uk', 'bg', 'sr', 'mk', 'be', 'kk'},
+  'cjk': {'ko', 'ja', 'zh', 'cn'},
+  'hebrew': {'he'},
+  'indic': _indic,
+  'thai': {'th'},
+  'greek': {'el'},
+  'georgian': {'ka', 'hy'},
+};
+
+/// The same for country prefixes. Western European ones are left out on
+/// purpose: hiding "FR" is about copies dubbed into French, whatever the film,
+/// and French films do come dubbed into the user's language.
+const _prefixLanguages = {
+  'IN': _indic,
+  'BN': {'bn'},
+  'PK': {'ur', 'pa'},
+  'KR': {'ko'},
+  'KO': {'ko'},
+  'JP': {'ja'},
+  'CN': {'zh', 'cn'},
+  'TH': {'th'},
+  'ID': {'id'},
+  'PH': {'tl'},
+  'VN': {'vi'},
+  'TR': {'tr'},
+  'IR': {'fa'},
+  'IL': {'he'},
+  'AR': {'ar'},
+  'RU': {'ru'},
+};
+
 /// Simple pattern: "*" is any text, case-insensitive, matched against the whole
 /// name ("AR*" = starts with AR). Between slashes it is a regular expression.
 RegExp? compilePattern(String p) {
@@ -159,8 +205,19 @@ class ContentFilter extends ChangeNotifier {
     if (_scripts.any((r) => r.hasMatch(name))) return true;
     final p = countryPrefix(name);
     if (p != null && config.prefixes.contains(p)) return true;
+    if (config.prefixes.isNotEmpty) {
+      final c = compoundPrefix(name);
+      if (c != null && config.prefixes.contains(c)) return true;
+    }
     return _patterns.any((r) => r.hasMatch(name));
   }
+
+  /// Productions in [language] (TMDB's original language) are of a kind the
+  /// user hides: for the release calendar, whose titles carry no prefix.
+  bool hidesLanguage(String? language) =>
+      language != null &&
+      (config.scripts.any((s) => _scriptLanguages[s]?.contains(language) ?? false) ||
+          config.prefixes.any((p) => _prefixLanguages[p]?.contains(language) ?? false));
 
   bool isCategoryHidden(CatalogKind kind, Category c) =>
       (config.hiddenCategories[kind]?.contains(c.id) ?? false) || hidesName(c.name);
@@ -169,9 +226,23 @@ class ContentFilter extends ChangeNotifier {
       all.where((c) => !isCategoryHidden(kind, c)).toList();
 
   /// Items of a category. In "Todos" (or a search) items from hidden
-  /// categories are left out too.
-  List<T> items<T>(CatalogKind kind, List<T> all, String Function(T) name, String? Function(T) categoryId) {
-    final hidden = config.hiddenCategories[kind] ?? const <String>{};
+  /// categories are left out too: those hidden by hand and, given the list's
+  /// [categories], those hidden by their name.
+  List<T> items<T>(
+    CatalogKind kind,
+    List<T> all,
+    String Function(T) name,
+    String? Function(T) categoryId, {
+    List<Category> categories = const [],
+  }) => _items(all, name, categoryId, _hiddenIds(kind, categories));
+
+  Set<String> _hiddenIds(CatalogKind kind, List<Category> categories) => {
+    ...?config.hiddenCategories[kind],
+    for (final c in categories)
+      if (hidesName(c.name)) c.id,
+  };
+
+  List<T> _items<T>(List<T> all, String Function(T) name, String? Function(T) categoryId, Set<String> hidden) {
     return all.where((e) {
       final cat = categoryId(e);
       if (cat != null && hidden.contains(cat)) return false;
@@ -186,13 +257,15 @@ class ContentFilter extends ChangeNotifier {
     CatalogKind kind,
     List<T> all,
     String Function(T) name,
-    String? Function(T) categoryId,
-  ) async {
-    if (all.length < 3000) return items(kind, all, name, categoryId);
+    String? Function(T) categoryId, {
+    List<Category> categories = const [],
+  }) async {
+    final hidden = _hiddenIds(kind, categories);
+    if (all.length < 3000) return _items(all, name, categoryId, hidden);
     final out = <T>[];
     for (var start = 0; start < all.length; start += 2000) {
       final end = start + 2000 < all.length ? start + 2000 : all.length;
-      out.addAll(items(kind, all.sublist(start, end), name, categoryId));
+      out.addAll(_items(all.sublist(start, end), name, categoryId, hidden));
       await Future<void>.delayed(Duration.zero);
     }
     return out;

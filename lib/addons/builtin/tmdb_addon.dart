@@ -202,6 +202,7 @@ class TmdbAddon extends Addon implements MetadataProvider, IdResolver, ReleasePr
       backdrop: img('backdrop_path', 'w1280'),
       date: DateTime.tryParse(asStr(r[series ? 'first_air_date' : 'release_date']) ?? ''),
       popularity: asDouble(r['popularity']) ?? 0,
+      language: asStr(r['original_language']),
     );
   }
 

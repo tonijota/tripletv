@@ -128,6 +128,7 @@ class CatalogIndex extends ChangeNotifier {
       await app.client!.liveChannels(null),
       (c) => c.name,
       (c) => c.categoryId,
+      categories: await _names(app.client!.liveCategories()),
     );
     return buildIndex(all, (c) => c.name, (_) => null, (_) => null);
   }, () => _live = null);
@@ -138,6 +139,7 @@ class CatalogIndex extends ChangeNotifier {
       await app.client!.vodItems(null),
       (m) => m.name,
       (m) => m.categoryId,
+      categories: await _names(app.client!.vodCategories()),
     );
     return buildIndex(all, (m) => m.name, (m) => m.tmdbId, (m) => m.year);
   }, () => _movies = null);
@@ -148,9 +150,14 @@ class CatalogIndex extends ChangeNotifier {
       await app.client!.seriesItems(null),
       (s) => s.name,
       (s) => s.categoryId,
+      categories: await _names(app.client!.seriesCategories()),
     );
     return buildIndex(all, (s) => s.name, (s) => s.tmdbId, (s) => s.year);
   }, () => _series = null);
+
+  /// The category names, to leave out what is in the hidden ones; the list
+  /// works without them.
+  static Future<List<Category>> _names(Future<List<Category>> load) => load.catchError((_) => const <Category>[]);
 
   /// A failed build is not cached, so the next call retries.
   Future<X> _guard<X>(Future<X> Function() run, void Function() reset) async {

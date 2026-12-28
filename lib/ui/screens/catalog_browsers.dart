@@ -22,8 +22,14 @@ Widget moviesBrowser(BuildContext context, {Key? key, String? initialCategory, i
   return BrowsePane<VodItem>(
     key: key,
     loadCategories: () async => filter.categories(CatalogKind.movies, await client.vodCategories()),
-    loadItems: (id) async =>
-        await filter.itemsAsync(CatalogKind.movies, await client.vodItems(id), (m) => m.name, (m) => m.categoryId),
+    loadItems: (id) async => await filter.itemsAsync(
+      CatalogKind.movies,
+      await client.vodItems(id),
+      (m) => m.name,
+      (m) => m.categoryId,
+      // "Todos": without what is in hidden categories.
+      categories: id == null ? await client.vodCategories() : const [],
+    ),
     onManageCategories: () => manageCategories(context, CatalogKind.movies, client.vodCategories),
     pins: pins,
     kind: CatalogKind.movies,
@@ -66,8 +72,13 @@ Widget seriesBrowser(BuildContext context, {Key? key, String? initialCategory, i
   return BrowsePane<SeriesItem>(
     key: key,
     loadCategories: () async => filter.categories(CatalogKind.series, await client.seriesCategories()),
-    loadItems: (id) async =>
-        await filter.itemsAsync(CatalogKind.series, await client.seriesItems(id), (s) => s.name, (s) => s.categoryId),
+    loadItems: (id) async => await filter.itemsAsync(
+      CatalogKind.series,
+      await client.seriesItems(id),
+      (s) => s.name,
+      (s) => s.categoryId,
+      categories: id == null ? await client.seriesCategories() : const [],
+    ),
     onManageCategories: () => manageCategories(context, CatalogKind.series, client.seriesCategories),
     pins: pins,
     kind: CatalogKind.series,

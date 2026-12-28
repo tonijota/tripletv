@@ -64,7 +64,7 @@ reemplazando el archivo.
   En Android, **búsqueda por voz** con el botón del micrófono.
 - **Historial** con progreso: reanudar donde lo dejaste, marcas de visto/en curso en portadas y episodios, quitar elementos o vaciarlo.
 - **Mi lista**: *Favoritos* y *Ver luego* (las películas se quitan solas al terminarlas); los canales favoritos salen como categoría propia en Directo.
-- **Filtros de contenido**: ocultar categorías a mano, por patrón (`AR*`, `*ADULT*`, `/regex/`), por alfabeto (árabe, cirílico…) o por prefijo de país detectado automáticamente.
+- **Filtros de contenido**: ocultar categorías a mano, por patrón (`AR*`, `*ADULT*`, `/regex/`), por alfabeto (árabe, cirílico…) o por prefijo de país detectado automáticamente. También se aplican a las filas de Inicio, al buscador y a los estrenos (por el idioma original de cada título).
 - **Copia y sincronización** sin cuentas: código de un solo uso (cifrado AES-256, vía ntfy.sh, caduca en 3 h) o archivo.
 - **Direcciones alternativas por lista**: si la principal falla (bloqueo del operador, caída), se
   prueban las alternativas y, si hace falta, cada VPN guardada con cada dirección hasta dar con una
