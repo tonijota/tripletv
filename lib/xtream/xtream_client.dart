@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../core/json_utils.dart';
 import '../core/vpn.dart';
+import 'catalog_store.dart';
 import 'epg.dart';
 import 'models.dart';
 
@@ -59,13 +60,15 @@ class XtreamClient {
 
   /// When the server cannot be reached (or refuses this address), another
   /// route is looked for (see [findRoute]) and the request repeated on it.
-  Future<List<int>> _fetch(Map<String, String> params) async {
+  Future<List<int>> _fetch(Map<String, String> params) => _onSomeRoute(() => _fetchOnce(params));
+
+  Future<X> _onSomeRoute<X>(Future<X> Function() request) async {
     try {
-      return await _fetchOnce(params);
+      return await request();
     } on XtreamException catch (e) {
       if (!e.network) rethrow;
       if (!await findRoute()) throw XtreamException('${e.message}. $lastRouteSummary', network: true);
-      return _fetchOnce(params);
+      return request();
     }
   }
 
@@ -160,26 +163,53 @@ class XtreamClient {
     } catch (e) {
       throw XtreamException(describeNetworkError(e), network: true);
     }
-    if (res.statusCode != 200) {
-      // 403/451: what a provider answers to addresses it blocks (VPN ranges,
-      // countries); 502/504: the tunnel could not reach it.
-      final blocked = const {403, 451, 502, 504}.contains(res.statusCode);
-      throw XtreamException(
-        res.statusCode == 403 ? 'Error HTTP 403: el servidor rechaza esta conexión' : 'Error HTTP ${res.statusCode}',
-        network: blocked,
-      );
-    }
+    _checkStatus(res.statusCode);
     return res.bodyBytes;
   }
 
-  File? _diskFile(Map<String, String> params) {
+  static void _checkStatus(int status) {
+    if (status == 200) return;
+    // 403/451: what a provider answers to addresses it blocks (VPN ranges,
+    // countries); 502/504: the tunnel could not reach it.
+    throw XtreamException(
+      status == 403 ? 'Error HTTP 403: el servidor rechaza esta conexión' : 'Error HTTP $status',
+      network: const {403, 451, 502, 504}.contains(status),
+    );
+  }
+
+  /// A big answer straight to [file], never whole in memory. It may take as
+  /// long as it needs while data keeps coming.
+  Future<void> _fetchToFile(Map<String, String> params, File file) async {
+    const patience = Duration(seconds: 40);
+    final uri = Uri.parse('$_base/player_api.php')
+        .replace(queryParameters: {'username': profile.username, 'password': profile.password, ...params});
+    try {
+      final res = await _http.send(http.Request('GET', uri)..headers['User-Agent'] = userAgent).timeout(patience);
+      if (res.statusCode != 200) {
+        res.stream.listen((_) {}).cancel().ignore();
+        _checkStatus(res.statusCode);
+      }
+      await file.parent.create(recursive: true);
+      await res.stream.timeout(patience).pipe(file.openWrite());
+    } on XtreamException {
+      rethrow;
+    } on TimeoutException {
+      throw XtreamException('El servidor no responde', network: true);
+    } on FileSystemException {
+      rethrow; // no room for it
+    } catch (e) {
+      throw XtreamException(describeNetworkError(e), network: true);
+    }
+  }
+
+  File? _diskFile(Map<String, String> params, {String extension = 'json'}) {
     final dir = cacheDir;
     if (dir == null) return null;
     final name = (params.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))
         .map((e) => '${e.key}-${e.value}')
         .join('_')
         .replaceAll(RegExp(r'[^\w\-]'), '_');
-    return File('${dir.path}${Platform.pathSeparator}${name.isEmpty ? 'root' : name}.json');
+    return File('${dir.path}${Platform.pathSeparator}${name.isEmpty ? 'root' : name}.$extension');
   }
 
   /// Network with a disk copy. A fresh copy is used as it is; an older one is
@@ -199,33 +229,143 @@ class XtreamClient {
     return _download(params, file);
   }
 
+  /// Categories and details: the new copy is for the next time it is asked for.
+  Future<void> _renew(Map<String, String> params, File file, int oldLength) async {
+    try {
+      final bytes = await _download(params, file);
+      final action = params['action'];
+      if (bytes.length == oldLength || action == null || !action.endsWith('_categories')) return;
+      // The old copy may still be being read: let it finish, then drop it.
+      try {
+        await _loading[action];
+      } catch (_) {}
+      await Future<void>.delayed(Duration.zero);
+      _cache.remove(action);
+    } catch (_) {}
+  }
+
+  // --- the full lists (see catalog_store.dart) ------------------------------
+
   /// Called when a full list renewed in the background differs from the saved
   /// one in use: asking for it again gives the new one.
   void Function()? onFresh;
 
-  static const _fullLists = {'get_live_streams': 'live', 'get_vod_streams': 'vod', 'get_series': 'series'};
+  /// Renewals wait for each other: three lists at once were too much for
+  /// small devices, while the app is being used.
+  Future<void> _renewals = Future.value();
+  int _renewing = 0;
+  bool _renewed = false;
 
-  Future<void> _renew(Map<String, String> params, File file, int oldLength) async {
-    try {
-      final bytes = await _download(params, file);
-      // A title added or gone changes the size; comparing tens of MB does not pay.
-      if (bytes.length == oldLength || params.containsKey('category_id')) return;
-      final action = params['action'];
-      if (action == null) return;
-      final kind = _fullLists[action];
-      final key = kind == null ? action : '$kind:null';
-      // The old copy may still be being read: let it finish, then drop it.
+  /// A whole list: the saved copy at once (renewed behind when it is old), or
+  /// the panel's.
+  Future<List<T>> _fullList<T extends Object>(String kind, String action, ListCodec<T> codec) async {
+    final params = {'action': action};
+    final file = _diskFile(params, extension: 'bin');
+    if (file == null) {
+      final bytes = await _fetch(params);
       try {
-        await _loading[key];
-      } catch (_) {}
-      await Future<void>.delayed(Duration.zero);
-      if (kind == null) {
-        if (action.endsWith('_categories')) _cache.remove(key);
-        return;
+        return await parseList(Uint8List.fromList(bytes), codec);
+      } catch (_) {
+        throw XtreamException('Respuesta no válida del servidor');
       }
-      _cache.removeWhere((k, _) => k.startsWith('$kind:'));
-      onFresh?.call();
-    } catch (_) {}
+    }
+    await _adoptOldCopy(_diskFile(params)!, file, codec);
+    try {
+      if (await file.exists()) {
+        final age = DateTime.now().difference(await file.lastModified());
+        final saved = await readList(file.path, codec);
+        if (age >= diskFresh) _renewList(kind, params, file, codec, saved.sourceLength);
+        return saved.items;
+      }
+    } catch (_) {
+      // Damaged or from another version: download it again.
+    }
+    return (await _downloadList(params, file, codec))!;
+  }
+
+  /// Up to 1.2.0 the panel's answer was saved as it came: turned into the
+  /// compact copy once, instead of downloading everything again.
+  Future<void> _adoptOldCopy<T>(File old, File file, ListCodec<T> codec) async {
+    try {
+      if (!await old.exists()) return;
+      if (await file.exists()) {
+        await old.delete();
+      } else {
+        await importList(old.path, file.path, codec, date: await old.lastModified());
+      }
+    } catch (_) {
+      await old.delete().then((_) {}, onError: (_) {});
+    }
+  }
+
+  /// Null when the answer is as long as [known], the one in use: a title added
+  /// or gone changes the length, and comparing tens of MB does not pay.
+  Future<List<T>?> _downloadList<T>(Map<String, String> params, File file, ListCodec<T> codec, {int? known}) async {
+    // Its own name: "Recargar listas" can start one while another goes on.
+    final raw = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.raw');
+    try {
+      await _dropLeftovers(file.parent);
+      await _onSomeRoute(() => _fetchToFile(params, raw));
+      return await importList(raw.path, file.path, codec, known: known);
+    } on XtreamException {
+      rethrow;
+    } on FileSystemException {
+      // The device is full: the list works this session, without a copy.
+      if (known != null) return null;
+      final bytes = await _fetch(params);
+      try {
+        return await parseList(Uint8List.fromList(bytes), codec);
+      } catch (_) {
+        throw XtreamException('Respuesta no válida del servidor');
+      }
+    } catch (_) {
+      throw XtreamException('Respuesta no válida del servidor');
+    } finally {
+      if (await raw.exists()) await raw.delete().then((_) {}, onError: (_) {});
+    }
+  }
+
+  /// Answers left half downloaded when the app was closed.
+  Future<void> _dropLeftovers(Directory dir) async {
+    if (!await dir.exists()) return;
+    await for (final f in dir.list()) {
+      if (f is! File || !(f.path.endsWith('.raw') || f.path.endsWith('.part'))) continue;
+      try {
+        if (DateTime.now().difference(await f.lastModified()).inHours >= 1) await f.delete();
+      } catch (_) {}
+    }
+  }
+
+  void _renewList<T extends Object>(
+    String kind,
+    Map<String, String> params,
+    File file,
+    ListCodec<T> codec,
+    int oldLength,
+  ) {
+    _renewing++;
+    _renewals = _renewals.then((_) async {
+      try {
+        final items = await _downloadList(params, file, codec, known: oldLength);
+        if (items != null) {
+          // The old copy may still be on its way to memory: after it.
+          try {
+            await _loading['$kind:null'];
+          } catch (_) {}
+          await Future<void>.delayed(Duration.zero);
+          _cache.removeWhere((k, _) => k.startsWith('$kind:'));
+          _cache['$kind:null'] = items;
+          _renewed = true;
+        }
+      } catch (_) {
+        // No connection: the saved copy goes on.
+      }
+      // Told once, when all are in: the search indexes are built again then.
+      if (--_renewing == 0 && _renewed) {
+        _renewed = false;
+        onFresh?.call();
+      }
+    });
   }
 
   Future<List<int>> _download(Map<String, String> params, File? file) async {
@@ -253,12 +393,26 @@ class XtreamClient {
   Future<dynamic> _get(Map<String, String> params, {bool cache = false}) async =>
       _decode(cache ? await _fetchCached(params) : await _fetch(params));
 
-  /// Lists can be tens of MB of JSON: decode and build the models in a
-  /// background isolate so the UI does not freeze.
   Future<List<T>> _getList<T>(Map<String, String> params, T Function(Map<String, dynamic>) parse) async {
     final bytes = await _fetchCached(params);
     try {
-      return bytes.length < 64 * 1024 ? _parseList(bytes, parse) : await _parseInBackground(bytes, parse);
+      return _decodeItems(bytes, parse);
+    } catch (_) {
+      throw XtreamException('Respuesta no válida del servidor');
+    }
+  }
+
+  static List<T> _decodeItems<T>(List<int> bytes, T Function(Map<String, dynamic>) parse) =>
+      asList(jsonDecode(utf8.decode(bytes, allowMalformed: true))).map((e) => parse(asMap(e))).toList();
+
+  /// One category, asked for on its own while the full list is not loaded.
+  Future<List<T>> _categoryList<T>(Map<String, String> params, ListCodec<T> codec) async {
+    final bytes = await _fetchCached(params);
+    try {
+      // Big ones in the background, so the UI does not freeze.
+      return bytes.length < 64 * 1024
+          ? _decodeItems(bytes, codec.parse)
+          : await parseList(Uint8List.fromList(bytes), codec);
     } catch (_) {
       throw XtreamException('Respuesta no válida del servidor');
     }
@@ -318,7 +472,7 @@ class XtreamClient {
 
   /// When the cached catalogue was downloaded (null if never).
   Future<DateTime?> catalogDate() async {
-    final f = _diskFile({'action': 'get_vod_streams'});
+    final f = _diskFile({'action': 'get_vod_streams'}, extension: 'bin');
     return f != null && await f.exists() ? f.lastModified() : null;
   }
 
@@ -347,27 +501,33 @@ class XtreamClient {
   Future<List<Category>> vodCategories() => _categories('get_vod_categories');
   Future<List<Category>> seriesCategories() => _categories('get_series_categories');
 
-  Map<String, String> _cat(String action, String? categoryId) => {'action': action, 'category_id': ?categoryId};
+  Map<String, String> _cat(String action, String categoryId) => {'action': action, 'category_id': categoryId};
 
   Future<List<LiveChannel>> liveChannels(String? categoryId) => _inCategory(
     'live',
     categoryId,
     (LiveChannel c) => c.categoryId,
-    () => _getList(_cat('get_live_streams', categoryId), LiveChannel.fromJson),
+    () => categoryId == null
+        ? _fullList('live', 'get_live_streams', liveCodec)
+        : _categoryList(_cat('get_live_streams', categoryId), liveCodec),
   );
 
   Future<List<VodItem>> vodItems(String? categoryId) => _inCategory(
     'vod',
     categoryId,
     (VodItem m) => m.categoryId,
-    () => _getList(_cat('get_vod_streams', categoryId), VodItem.fromJson),
+    () => categoryId == null
+        ? _fullList('vod', 'get_vod_streams', vodCodec)
+        : _categoryList(_cat('get_vod_streams', categoryId), vodCodec),
   );
 
   Future<List<SeriesItem>> seriesItems(String? categoryId) => _inCategory(
     'series',
     categoryId,
     (SeriesItem s) => s.categoryId,
-    () => _getList(_cat('get_series', categoryId), SeriesItem.fromJson),
+    () => categoryId == null
+        ? _fullList('series', 'get_series', seriesCodec)
+        : _categoryList(_cat('get_series', categoryId), seriesCodec),
   );
 
   Future<VodInfo> vodInfo(VodItem item) => _cached('vodinfo:${item.id}', () async {
@@ -507,8 +667,6 @@ class XtreamClient {
   String episodeUrl(Episode e) => '$_base/series/$_auth/${e.id}.${e.extension}';
 }
 
-// Top level, so the isolate closure does not capture the client (its HTTP
-// client cannot cross isolates).
 /// A connection error in words, without the URL: it carries the username and
 /// password, and the message is shown on screen.
 String describeNetworkError(Object e) {
@@ -522,9 +680,3 @@ String describeNetworkError(Object e) {
   if (t.contains('Handshake') || t.contains('CERTIFICATE')) return 'Error de seguridad (certificado) con el servidor';
   return 'No se pudo conectar con el servidor';
 }
-
-Future<List<T>> _parseInBackground<T>(List<int> bytes, T Function(Map<String, dynamic>) parse) =>
-    Isolate.run(() => _parseList(bytes, parse));
-
-List<T> _parseList<T>(List<int> bytes, T Function(Map<String, dynamic>) parse) =>
-    asList(jsonDecode(utf8.decode(bytes, allowMalformed: true))).map((e) => parse(asMap(e))).toList();

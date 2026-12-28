@@ -30,6 +30,7 @@ import 'android_video_surface.dart';
 import 'net_health.dart';
 import '../xtream/xtream_client.dart';
 import 'play_item.dart';
+import 'sleep_timer.dart';
 import 'subtitle_style.dart';
 import '../ui/screens/subtitle_style_screen.dart';
 import 'subtitle_search_panel.dart';
@@ -46,7 +47,7 @@ double? snapFrameRate(double fps) {
   return best;
 }
 
-enum _Panel { none, audio, subtitles, search, info, subStyle, channels }
+enum _Panel { none, audio, subtitles, search, info, subStyle, channels, sleep }
 
 class PlayerScreen extends StatefulWidget {
   final List<PlayItem> playlist;
@@ -131,6 +132,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int? _nextIn;
   Timer? _nextTimer;
   final _nextFocus = FocusNode(debugLabel: 'player-next');
+
+  /// "Apagado" (see SleepTimer): its notice in the last minute.
+  final _sleep = SleepTimer.instance;
+  final _sleepFocus = FocusNode(debugLabel: 'player-sleep');
+  bool _sleepNotice = false;
 
   /// Bumped on every [_open] so late async results for the previous item are dropped.
   int _gen = 0;
@@ -310,7 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           return;
         }
         _history.record(_item, _dur, _dur, completed: true);
-        if (_index >= _playlist.length - 1) {
+        if (_index >= _playlist.length - 1 || _sleep.atEnd) {
           // Nothing after it (a film, the last episode): back to where it was
           // opened from, instead of a paused black screen.
           final gen = _gen;
@@ -335,6 +341,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
     HardwareKeyboard.instance.addHandler(_anyKey);
+    _sleep.addListener(_onSleepTimer);
+    _sleep.onSleep = _goToSleep;
     _open(_index, start: widget.startAt);
     _fullscreen = DesktopWindow.isFullScreen;
   }
@@ -347,6 +355,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Future.microtask(() => history.record(item, pos, dur));
     }
     _skipFocus.dispose();
+    _sleep.removeListener(_onSleepTimer);
+    // Another player may have taken it already.
+    if (_sleep.onSleep == _goToSleep) _sleep.onSleep = null;
+    // "Al acabar" was about this film; a time goes on.
+    if (_sleep.atEnd) _sleep.cancel();
+    _sleepFocus.dispose();
     _nextFocus.dispose();
     _lifecycle?.dispose();
     _delayCtrl.dispose();
@@ -640,6 +654,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _activeSegment = null);
     if (seg.toNext && _index < _playlist.length - 1) {
       _history.record(_item, _dur, _dur, completed: true);
+      if (_sleep.atEnd) {
+        // The credits would lead to the next episode: this is the end.
+        _pos = Duration.zero; // seen whole, not left halfway
+        Navigator.of(context).pop();
+        return;
+      }
       _open(_index + 1);
     } else {
       _player.seek(seg.end);
@@ -851,6 +871,80 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _cancelNext();
     if (_index < _playlist.length - 1) _open(_index + 1);
   }
+
+  // --- sleep timer --------------------------------------------------------
+
+  void _onSleepTimer() {
+    if (!mounted) return;
+    final notice = _sleep.secondsLeft != null;
+    if (notice && !_sleepNotice) {
+      if (_panel != _Panel.none) _closePanel();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _sleepNotice) _sleepFocus.requestFocus();
+      });
+    } else if (!notice && _sleepNotice) {
+      _rootFocus.requestFocus();
+    }
+    setState(() => _sleepNotice = notice);
+  }
+
+  /// Out of the player: it lets go of the account's connection and of the
+  /// screen, which the TV can then switch off by itself.
+  void _goToSleep() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    Navigator.of(context).popUntil((r) => r == route || r.isFirst);
+    _exit();
+  }
+
+  void _setSleep(void Function() change) {
+    change();
+    _closePanel();
+    final m = _sleep.minutesLeft;
+    _showToast(
+      _sleep.atEnd
+          ? 'Se cerrará al acabar ${_item.content.kind == ContentKind.episode ? 'este episodio' : 'la película'}'
+          : m != null
+          ? 'Se cerrará dentro de $m minutos'
+          : 'Apagado desactivado',
+    );
+  }
+
+  Widget _sleepCard() => Material(
+    color: _kChrome,
+    borderRadius: BorderRadius.circular(_kChromeRadius),
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Se cerrará en ${_sleep.secondsLeft ?? 0} s',
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.icon(
+                focusNode: _sleepFocus,
+                onPressed: () => _sleep.start(const Duration(minutes: 30)),
+                icon: const Icon(Icons.more_time),
+                label: const Text('30 minutos más'),
+              ),
+              const SizedBox(width: 12),
+              TextButton(onPressed: _sleep.cancel, child: const Text('Quitar apagado')),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 
   // --- channel numbers ----------------------------------------------------
 
@@ -1339,6 +1433,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _back() {
+    if (_sleepNotice) {
+      _sleep.cancel();
+      _showToast('Apagado desactivado');
+      return;
+    }
     if (_nextIn != null) {
       _cancelNext();
       _showOverlay();
@@ -1593,6 +1692,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       bottom: _overlay ? _subLift + 56 : 48,
                       child: _nextCard(),
                     ),
+                  if (_sleepNotice)
+                    Positioned(key: const ValueKey('sleep'), top: _overlay ? 128 : 24, left: 40, child: _sleepCard()),
                   if (_toast != null)
                     Positioned(
                       key: const ValueKey('toast'),
@@ -1906,6 +2007,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         tooltip: 'Información técnica del vídeo',
                         onTap: () => _openPanel(_Panel.info),
                       ),
+                      _OsdButton(
+                        icon: _sleep.active ? Icons.bedtime : Icons.bedtime_outlined,
+                        label: _sleep.atEnd
+                            ? 'Al acabar'
+                            : _sleep.active
+                            ? '${_sleep.minutesLeft} min'
+                            : null,
+                        tooltip: 'Apagado: cerrar al cabo de un rato',
+                        onTap: () => _openPanel(_Panel.sleep),
+                      ),
                       if (live)
                         Builder(
                           builder: (context) {
@@ -2198,6 +2309,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   Expanded(child: info),
                 ],
               );
+      case _Panel.sleep:
+        title = 'Apagado';
+        final left = _sleep.minutesLeft;
+        body = ListView(
+          children: [
+            _TrackTile(
+              selected: !_sleep.active,
+              autofocus: !_sleep.active,
+              title: 'Desactivado',
+              onTap: () => _setSleep(_sleep.cancel),
+            ),
+            if (!_item.isLive)
+              _TrackTile(
+                selected: _sleep.atEnd,
+                autofocus: _sleep.atEnd,
+                title: _item.content.kind == ContentKind.episode ? 'Al acabar este episodio' : 'Al acabar la película',
+                onTap: () => _setSleep(_sleep.startAtEnd),
+              ),
+            if (left != null)
+              _TrackTile(selected: true, autofocus: true, title: 'Quedan $left min', onTap: _closePanel),
+            for (final m in SleepTimer.choices)
+              _TrackTile(
+                selected: false,
+                title: '$m minutos',
+                onTap: () => _setSleep(() => _sleep.start(Duration(minutes: m))),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Text(
+                'Guarda por dónde vas y cierra el vídeo, con un aviso un minuto antes. '
+                'La tele se apagará según su propio ajuste de reposo.',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+          ],
+        );
       case _Panel.none:
         return const SizedBox.shrink();
     }
@@ -2274,7 +2421,7 @@ class _OsdButton extends StatelessWidget {
               if (label != null) ...[
                 const SizedBox(width: 8),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
+                  constraints: const BoxConstraints(maxWidth: 110),
                   child: Text(label!, overflow: TextOverflow.ellipsis),
                 ),
               ],

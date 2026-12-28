@@ -63,7 +63,7 @@ reemplazando el archivo.
   Una pestaña **Torrentio** busca películas y series que no están en tu lista (sin el addon instalado, explica cómo añadirlo).
   En Android, **búsqueda por voz** con el botón del micrófono.
 - **Historial** con progreso: reanudar donde lo dejaste, marcas de visto/en curso en portadas y episodios, quitar elementos o vaciarlo.
-- **Mi lista**: *Ver luego* (las películas se quitan solas al terminarlas) y *Favoritos*; los canales favoritos salen como categoría propia en Directo.
+- **Mi lista**: *Favoritos* y *Ver luego* (las películas se quitan solas al terminarlas); los canales favoritos salen como categoría propia en Directo.
 - **Filtros de contenido**: ocultar categorías a mano, por patrón (`AR*`, `*ADULT*`, `/regex/`), por alfabeto (árabe, cirílico…) o por prefijo de país detectado automáticamente.
 - **Copia y sincronización** sin cuentas: código de un solo uso (cifrado AES-256, vía ntfy.sh, caduca en 3 h) o archivo.
 - **Direcciones alternativas por lista**: si la principal falla (bloqueo del operador, caída), se
@@ -75,7 +75,7 @@ reemplazando el archivo.
   drivers ni permisos de VPN del sistema. Modo *automático* (se activa sola si falla la conexión,
   reintenta y te avisa) o *siempre*. La configuración viaja cifrada con la sincronización por código.
 - **Actualización automática** desde las releases de GitHub: aviso al abrir la app (una vez al día) o desde **Ajustes → TripleTV**; en Android abre el instalador, en Windows y en el AppImage de Linux se reemplaza y se reinicia sola.
-- Listas guardadas 12 h en el aparato para arrancar al momento (**Ajustes → Recargar listas** las descarga de nuevo); directo en MPEG-TS o HLS.
+- Listas guardadas 12 h en el aparato, en un formato compacto (la cuarta parte de lo que envía el panel), para arrancar rápido (**Ajustes → Recargar listas** las descarga de nuevo); directo en MPEG-TS o HLS.
 - 15 fondos a elegir: nebulosas, synthwave, aurora boreal, planeta anillado, lluvia de estrellas, sala de cine, fondo marino, bosque de luciérnagas, ciudad de noche, agujero negro, luces bokeh… o liso.
 - Tipografía Manrope (OFL), con todo el texto 2 puntos más grande.
 - Interfaz manejable con mando de TV (D-pad, OK, Atrás, CH+/CH−), teclado y ratón. En la tele, los campos de texto no abren el teclado hasta que pulsas OK sobre ellos.
@@ -91,6 +91,7 @@ reemplazando el archivo.
   - **panel de información** del vídeo: códec, resolución, fps, frecuencia de la pantalla, decodificación por hardware, fotogramas perdidos, bitrate, audio y búfer;
   - **búsqueda de subtítulos en addons** a petición, desde el menú de subtítulos (no gasta cuota de las API si no la usas);
   - **salida de audio para equipos 2.0/2.1**: mezcla las pistas 5.1/7.1 a estéreo sin perder el canal central (la voz), con una opción de voz realzada y un *modo noche* que comprime el rango dinámico;
+  - **apagado** (botón de la luna): cierra el vídeo a los 15–120 minutos o al acabar la película o el episodio, con un aviso un minuto antes;
   - **reconexión automática** del directo y **siguiente episodio con cuenta atrás**;
   - **lista de canales sin salir del directo** (← o el botón «Canales»), con lo que emite cada uno;
   - zapping (↑/↓ en directo); **barra de avance** a la que se entra con ↑: con ←/→ mueves un marcador que acelera si mantienes pulsado y salta una sola vez al soltar; ±10 s y paso al siguiente episodio al acabar;

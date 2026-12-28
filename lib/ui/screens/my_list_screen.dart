@@ -5,7 +5,7 @@ import '../../state/app_state.dart';
 import '../../state/my_list.dart';
 import '../catalog.dart';
 
-/// "Ver luego" and "Favoritos".
+/// "Favoritos" and "Ver luego".
 class MyListScreen extends StatefulWidget {
   const MyListScreen({super.key});
 
@@ -14,7 +14,17 @@ class MyListScreen extends StatefulWidget {
 }
 
 class _MyListScreenState extends State<MyListScreen> {
-  ListKind _kind = ListKind.later;
+  late ListKind _kind;
+
+  @override
+  void initState() {
+    super.initState();
+    // Favourites first; "Ver luego" only when there is nothing else to show.
+    final list = context.read<MyList>();
+    _kind = list.items(ListKind.favorites).isEmpty && list.items(ListKind.later).isNotEmpty
+        ? ListKind.later
+        : ListKind.favorites;
+  }
 
   Future<void> _clear() async {
     final name = _kind == ListKind.later ? '"Ver luego"' : 'favoritos';
@@ -49,8 +59,8 @@ class _MyListScreenState extends State<MyListScreen> {
               Expanded(child: Text('Mi lista', style: Theme.of(context).textTheme.headlineSmall)),
               SegmentedButton<ListKind>(
                 segments: const [
-                  ButtonSegment(value: ListKind.later, icon: Icon(Icons.bookmark), label: Text('Ver luego')),
                   ButtonSegment(value: ListKind.favorites, icon: Icon(Icons.favorite), label: Text('Favoritos')),
+                  ButtonSegment(value: ListKind.later, icon: Icon(Icons.bookmark), label: Text('Ver luego')),
                 ],
                 selected: {_kind},
                 onSelectionChanged: (s) => setState(() => _kind = s.first),

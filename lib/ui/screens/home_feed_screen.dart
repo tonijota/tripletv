@@ -144,8 +144,10 @@ class _HomeFeedScreenState extends State<HomeFeedScreen> {
     });
   }
 
-  static Future<(IndexedCatalog<VodItem>, IndexedCatalog<SeriesItem>)> _load(CatalogIndex index) async =>
-      (await index.movies(), await index.series());
+  static Future<(IndexedCatalog<VodItem>, IndexedCatalog<SeriesItem>)> _load(CatalogIndex index) async {
+    index.series().ignore(); // both at once; a failure is told by the await below
+    return (await index.movies(), await index.series());
+  }
 
   /// The [n] most recently added, newest first. One pass keeping the best n
   /// (sorting the whole catalogue, tens of thousands of titles, froze the TV
