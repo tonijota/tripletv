@@ -75,7 +75,8 @@ reemplazando el archivo.
   drivers ni permisos de VPN del sistema. Modo *automático* (se activa sola si falla la conexión,
   reintenta y te avisa) o *siempre*. La configuración viaja cifrada con la sincronización por código.
 - **Actualización automática** desde las releases de GitHub: aviso al abrir la app (una vez al día) o desde **Ajustes → TripleTV**; en Android abre el instalador, en Windows y en el AppImage de Linux se reemplaza y se reinicia sola.
-- Listas guardadas 12 h en el aparato, en un formato compacto (la cuarta parte de lo que envía el panel), para arrancar rápido (**Ajustes → Recargar listas** las descarga de nuevo); directo en MPEG-TS o HLS.
+- Películas y series al día: se renuevan solas por detrás al abrir la app (o al volver a ella) si tienen más de una hora, y cada 6 h si sigue abierta; no empieza mientras se reproduce algo. **Actualizar**, en el menú, lo hace al momento y dice cuánto hay de nuevo.
+- Listas guardadas en el aparato, en un formato compacto (la cuarta parte de lo que envía el panel), para arrancar rápido (**Ajustes → Recargar listas** las borra y las descarga de nuevo); directo en MPEG-TS o HLS.
 - 15 fondos a elegir: nebulosas, synthwave, aurora boreal, planeta anillado, lluvia de estrellas, sala de cine, fondo marino, bosque de luciérnagas, ciudad de noche, agujero negro, luces bokeh… o liso.
 - Tipografía Manrope (OFL), con todo el texto 2 puntos más grande.
 - Interfaz manejable con mando de TV (D-pad, OK, Atrás, CH+/CH−), teclado y ratón. En la tele, los campos de texto no abren el teclado hasta que pulsas OK sobre ellos.

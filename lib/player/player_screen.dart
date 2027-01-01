@@ -58,6 +58,11 @@ class PlayerScreen extends StatefulWidget {
 
   const PlayerScreen({super.key, required this.playlist, required this.initialIndex, this.startAt});
 
+  static int _open = 0;
+
+  /// Something is playing (or paused) in a player.
+  static bool get isOpen => _open > 0;
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -240,6 +245,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    PlayerScreen._open++;
     _touchFullScreen(true);
     // The video output must be set up before the first open().
     _ready = Platform.isAndroid ? AndroidVideoSurface.configure(_player) : Future.sync(() => _video);
@@ -349,6 +355,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    PlayerScreen._open--;
     // Not synchronously: listeners would rebuild while the tree is locked.
     final item = _item, pos = _pos, dur = _dur, history = _history;
     if (!item.isLive && dur > Duration.zero && pos >= const Duration(seconds: 5)) {

@@ -187,7 +187,7 @@ class SettingsScreen extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.refresh),
           title: const Text('Recargar listas'),
-          subtitle: const Text('Se guardan 12 h en el aparato; esto las vuelve a descargar ya'),
+          subtitle: const Text('Borra las guardadas y las descarga enteras. Para ver lo nuevo basta con Actualizar, en el menú'),
           onTap: () async {
             final index = context.read<CatalogIndex>();
             final messenger = ScaffoldMessenger.of(context);

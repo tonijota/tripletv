@@ -16,7 +16,9 @@ import 'core/perf_log.dart';
 import 'core/tv_home.dart';
 import 'core/vpn.dart';
 import 'state/app_state.dart';
+import 'player/player_screen.dart';
 import 'state/catalog_index.dart';
+import 'state/catalog_refresh.dart';
 import 'state/category_pins.dart';
 import 'state/channel_numbers.dart';
 import 'state/epg_service.dart';
@@ -77,6 +79,7 @@ Future<void> main() async {
   await myList.load();
   final filter = ContentFilter(prefs);
   final catalogIndex = CatalogIndex(app, filter);
+  final refresh = CatalogRefresh(client: () => app.client, busy: () => PlayerScreen.isOpen)..start(app);
   final pins = CategoryPins(prefs);
   final numbers = ChannelNumbers(prefs);
   final epg = EpgService(app);
@@ -111,6 +114,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: myList),
         ChangeNotifierProvider.value(value: filter),
         ChangeNotifierProvider.value(value: catalogIndex),
+        ChangeNotifierProvider.value(value: refresh),
         ChangeNotifierProvider.value(value: pins),
         ChangeNotifierProvider.value(value: numbers),
         ChangeNotifierProvider.value(value: epg),

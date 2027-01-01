@@ -12,6 +12,19 @@ import 'catalog_store.dart';
 import 'epg.dart';
 import 'models.dart';
 
+/// What a renewed catalogue has that the previous one had not.
+class CatalogNews {
+  final int movies;
+  final int series;
+
+  /// Series the panel has touched since (usually, new episodes).
+  final int updatedSeries;
+  const CatalogNews({this.movies = 0, this.series = 0, this.updatedSeries = 0});
+
+  CatalogNews operator +(CatalogNews o) =>
+      CatalogNews(movies: movies + o.movies, series: series + o.series, updatedSeries: updatedSeries + o.updatedSeries);
+}
+
 class XtreamException implements Exception {
   final String message;
 
@@ -229,18 +242,25 @@ class XtreamClient {
     return _download(params, file);
   }
 
-  /// Categories and details: the new copy is for the next time it is asked for.
+  /// Categories and details: the new copy is for the next time it is asked for
+  /// (films' details, for the next session: they hardly change).
   Future<void> _renew(Map<String, String> params, File file, int oldLength) async {
     try {
       final bytes = await _download(params, file);
       final action = params['action'];
-      if (bytes.length == oldLength || action == null || !action.endsWith('_categories')) return;
+      if (bytes.length == oldLength || action == null) return;
+      final key = action == 'get_series_info'
+          ? 'seriesinfo:${params['series_id']}'
+          : action.endsWith('_categories')
+          ? action
+          : null;
+      if (key == null) return;
       // The old copy may still be being read: let it finish, then drop it.
       try {
-        await _loading[action];
+        await _loading[key];
       } catch (_) {}
       await Future<void>.delayed(Duration.zero);
-      _cache.remove(action);
+      _cache.remove(key);
     } catch (_) {}
   }
 
@@ -254,6 +274,9 @@ class XtreamClient {
   /// small devices, while the app is being used.
   Future<void> _renewals = Future.value();
   int _renewing = 0;
+
+  /// How long the panel's answer was for each list in use, by action.
+  final Map<String, int> _lengths = {};
   bool _renewed = false;
 
   /// A whole list: the saved copy at once (renewed behind when it is old), or
@@ -274,7 +297,9 @@ class XtreamClient {
       if (await file.exists()) {
         final age = DateTime.now().difference(await file.lastModified());
         final saved = await readList(file.path, codec);
-        if (age >= diskFresh) _renewList(kind, params, file, codec, saved.sourceLength);
+        _lengths[action] = saved.sourceLength;
+        // No connection: the saved copy goes on.
+        if (age >= diskFresh) _renewList(kind, params, file, codec, known: saved.sourceLength).ignore();
         return saved.items;
       }
     } catch (_) {
@@ -306,7 +331,13 @@ class XtreamClient {
     try {
       await _dropLeftovers(file.parent);
       await _onSomeRoute(() => _fetchToFile(params, raw));
-      return await importList(raw.path, file.path, codec, known: known);
+      final action = params['action']!;
+      final length = await raw.length();
+      // Overloaded panels answer "[]" at times: not worth losing the list.
+      if (length < (_lengths[action] ?? 0) ~/ 10) throw XtreamException('El servidor ha enviado la lista casi vacía');
+      final items = await importList(raw.path, file.path, codec, known: known);
+      _lengths[action] = length;
+      return items;
     } on XtreamException {
       rethrow;
     } on FileSystemException {
@@ -336,40 +367,132 @@ class XtreamClient {
     }
   }
 
-  void _renewList<T extends Object>(
+  /// Resolves to what the new copy brings.
+  Future<CatalogNews> _renewList<T extends Object>(
     String kind,
     Map<String, String> params,
     File file,
-    ListCodec<T> codec,
-    int oldLength,
-  ) {
+    ListCodec<T> codec, {
+    int? known,
+  }) {
     _renewing++;
-    _renewals = _renewals.then((_) async {
+    final run = _renewals.then((_) async {
       try {
-        final items = await _downloadList(params, file, codec, known: oldLength);
-        if (items != null) {
-          // The old copy may still be on its way to memory: after it.
-          try {
-            await _loading['$kind:null'];
-          } catch (_) {}
-          await Future<void>.delayed(Duration.zero);
-          _cache.removeWhere((k, _) => k.startsWith('$kind:'));
-          _cache['$kind:null'] = items;
-          _renewed = true;
+        final items = await _downloadList(params, file, codec, known: known);
+        if (items == null) return const CatalogNews();
+        // The old copy may still be on its way to memory: after it.
+        try {
+          await _loading['$kind:null'];
+        } catch (_) {}
+        await Future<void>.delayed(Duration.zero);
+        _renewed = true;
+        return _adopt(kind, items);
+      } finally {
+        // Told once, when all are in: the search indexes are built again then.
+        if (--_renewing == 0 && _renewed) {
+          _renewed = false;
+          onFresh?.call();
         }
-      } catch (_) {
-        // No connection: the saved copy goes on.
-      }
-      // Told once, when all are in: the search indexes are built again then.
-      if (--_renewing == 0 && _renewed) {
-        _renewed = false;
-        onFresh?.call();
       }
     });
+    _renewals = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Puts a renewed list in use, and tells what it has that the old one had
+  /// not.
+  CatalogNews _adopt(String kind, List<Object> items) {
+    final old = _cache['$kind:null'];
+    _cache.removeWhere((k, _) => k.startsWith('$kind:'));
+    _cache['$kind:null'] = items;
+    if (items is List<VodItem> && old is List<VodItem>) {
+      final had = {for (final m in old) m.id};
+      return CatalogNews(movies: items.where((m) => !had.contains(m.id)).length);
+    }
+    if (items is List<SeriesItem> && old is List<SeriesItem>) {
+      final had = {for (final s in old) s.id: s.added};
+      var fresh = 0;
+      final changed = <int>[];
+      for (final s in items) {
+        if (!had.containsKey(s.id)) {
+          fresh++;
+        } else if (s.added != had[s.id]) {
+          changed.add(s.id);
+        }
+      }
+      _forgetSeriesInfo(changed).ignore();
+      return CatalogNews(series: fresh, updatedSeries: changed.length);
+    }
+    return const CatalogNews();
+  }
+
+  /// The panel has touched these series (new episodes): their saved episode
+  /// lists are out of date.
+  Future<void> _forgetSeriesInfo(List<int> ids) async {
+    for (final id in ids) {
+      _cache.remove('seriesinfo:$id');
+    }
+    for (final id in ids) {
+      await _diskFile(_seriesInfoParams(id))?.delete().then((_) {}, onError: (_) {});
+    }
+  }
+
+  /// Renews films and series (and their categories) when their copy is older
+  /// than [olderThan]; the channels, if in use, at their usual pace. Only
+  /// one at a time goes on in the background: the lists in use stay until the
+  /// new ones are whole. With [whole], an answer as long as the one in use is
+  /// taken as new too.
+  Future<CatalogNews> renewCatalog({Duration olderThan = Duration.zero, bool whole = false}) async {
+    // The saved lists first: they tell what is new.
+    await Future.wait([vodItems(null), seriesItems(null)]);
+    await _renewals; // loading an old copy renews it
+    final vod = await _olderThan('get_vod_streams', olderThan);
+    final series = await _olderThan('get_series', olderThan);
+    if (vod == null && series == null) return const CatalogNews();
+    // Before the lists: the filters need the names of new categories.
+    if (vod != null) await _renewCategories('get_vod_categories');
+    if (series != null) await _renewCategories('get_series_categories');
+
+    Future<CatalogNews> renew<T extends Object>(String kind, String action, File file, ListCodec<T> codec) =>
+        _renewList(kind, {'action': action}, file, codec, known: whole ? null : _lengths[action]);
+    final live = _cache.containsKey('live:null') ? await _olderThan('get_live_streams', diskFresh) : null;
+    // All asked for at once, so that [onFresh] is called once.
+    if (live != null) renew('live', 'get_live_streams', live, liveCodec).ignore();
+    final news = await Future.wait([
+      if (vod != null) renew('vod', 'get_vod_streams', vod, vodCodec),
+      if (series != null) renew('series', 'get_series', series, seriesCodec),
+    ]);
+    return news.fold<CatalogNews>(const CatalogNews(), (a, b) => a + b);
+  }
+
+  /// The saved copy of a whole list, when it is that old.
+  Future<File?> _olderThan(String action, Duration age) async {
+    final file = _diskFile({'action': action}, extension: 'bin');
+    if (file == null || !await file.exists()) return null;
+    return DateTime.now().difference(await file.lastModified()) >= age ? file : null;
+  }
+
+  Future<void> _renewCategories(String action) async {
+    final params = {'action': action};
+    final bytes = await _fetch(params);
+    final List<Category> cats;
+    try {
+      cats = _decodeItems(bytes, Category.fromJson);
+    } catch (_) {
+      throw XtreamException('Respuesta no válida del servidor');
+    }
+    if (cats.isEmpty) return; // a hiccup of the panel: the known ones go on
+    await _save(bytes, _diskFile(params));
+    _cache[action] = cats;
   }
 
   Future<List<int>> _download(Map<String, String> params, File? file) async {
     final bytes = await _fetch(params);
+    await _save(bytes, file);
+    return bytes;
+  }
+
+  static Future<void> _save(List<int> bytes, File? file) async {
     if (file != null) {
       try {
         await file.parent.create(recursive: true);
@@ -379,7 +502,6 @@ class XtreamClient {
         await tmp.rename(file.path);
       } catch (_) {}
     }
-    return bytes;
   }
 
   dynamic _decode(List<int> bytes) {
@@ -462,6 +584,7 @@ class XtreamClient {
   /// Forgets the catalogue (memory and disk): the next requests go to the server.
   Future<void> clearCache() async {
     _cache.clear();
+    _lengths.clear();
     final dir = cacheDir;
     if (dir != null && await dir.exists()) {
       try {
@@ -470,10 +593,17 @@ class XtreamClient {
     }
   }
 
-  /// When the cached catalogue was downloaded (null if never).
+  /// When the saved films and series were downloaded, the older of both (null
+  /// if never).
   Future<DateTime?> catalogDate() async {
-    final f = _diskFile({'action': 'get_vod_streams'}, extension: 'bin');
-    return f != null && await f.exists() ? f.lastModified() : null;
+    DateTime? oldest;
+    for (final action in const ['get_vod_streams', 'get_series']) {
+      final f = _diskFile({'action': action}, extension: 'bin');
+      if (f == null || !await f.exists()) continue;
+      final d = await f.lastModified();
+      if (oldest == null || d.isBefore(oldest)) oldest = d;
+    }
+    return oldest;
   }
 
   /// Validates the credentials. Returns `user_info`.
@@ -535,8 +665,10 @@ class XtreamClient {
     return VodInfo.fromJson(asMap(j), item);
   });
 
+  static Map<String, String> _seriesInfoParams(int id) => {'action': 'get_series_info', 'series_id': '$id'};
+
   Future<SeriesInfo> seriesInfo(SeriesItem item) => _cached('seriesinfo:${item.id}', () async {
-    final j = await _get({'action': 'get_series_info', 'series_id': '${item.id}'}, cache: true);
+    final j = await _get(_seriesInfoParams(item.id), cache: true);
     return SeriesInfo.fromJson(asMap(j), item);
   });
 

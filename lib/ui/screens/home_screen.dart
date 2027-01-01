@@ -10,12 +10,14 @@ import '../../core/tv_home.dart';
 import '../../stremio/explore_screen.dart';
 import '../../stremio/catalogs.dart';
 import '../../state/app_state.dart';
+import '../../state/catalog_refresh.dart';
 import '../../state/category_pins.dart';
 import '../../state/channel_numbers.dart';
 import '../../state/content_filter.dart';
 import '../../state/epg_service.dart';
 import '../../state/my_list.dart';
 import '../../xtream/models.dart';
+import '../../xtream/xtream_client.dart';
 import '../catalog.dart';
 import '../widgets/browse_pane.dart';
 import '../widgets/focusable.dart';
@@ -71,6 +73,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final _railNode = FocusNode(debugLabel: 'rail', skipTraversal: true, canRequestFocus: false);
   final _contentKey = GlobalKey();
 
+  /// Raised to open Películas or Series again on the renewed lists.
+  int _renewal = 0;
+
   @override
   void initState() {
     super.initState();
@@ -87,6 +92,35 @@ class _HomeScreenState extends State<HomeScreen> {
     _numTimer?.cancel();
     _railNode.dispose();
     super.dispose();
+  }
+
+  /// "Actualizar": films and series, now.
+  Future<void> _refresh() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final phone = Device.touch && Device.compact(context);
+    void say(String text, {int seconds = 5}) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: Duration(seconds: seconds),
+          // Beside the side menu: over it, it hid the very entry pressed.
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(phone ? 16 : 110, 0, 16, 16),
+        ),
+      );
+    say('Buscando películas y series nuevas…', seconds: 60);
+    try {
+      final news = await context.read<CatalogRefresh>().now();
+      if (!mounted) return;
+      say(describeNews(news));
+      // Not under who has gone back to browsing: they keep their place.
+      final f = FocusManager.instance.primaryFocus;
+      if (Device.touch || f == null || _railNode.descendants.contains(f)) setState(() => _renewal++);
+    } catch (e) {
+      // Never the raw exception: it can carry the URL with the password.
+      if (mounted) say('No se ha podido actualizar: ${e is XtreamException ? e.message : 'error al leer la lista'}');
+    }
   }
 
   /// Back on the remote: first to the side menu, then to "Inicio", then
@@ -250,6 +284,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   setState(() => _tab = d.$1);
                 },
               ),
+            ListTile(
+              leading: const _RefreshIcon(),
+              title: const Text('Actualizar películas y series'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _refresh();
+              },
+            ),
           ],
         ),
       ),
@@ -322,9 +364,9 @@ class _HomeScreenState extends State<HomeScreen> {
       HomeTab.search => SearchScreen(key: ValueKey('search$_voiceRequest'), listenOnOpen: _voiceRequest > 0),
       HomeTab.live => livePane(guide: false),
       HomeTab.guide => livePane(guide: true),
-      HomeTab.movies => moviesBrowser(context, key: ValueKey('vod$v')),
+      HomeTab.movies => moviesBrowser(context, key: ValueKey('vod$v-$_renewal')),
       HomeTab.explore => ExploreScreen(key: ValueKey('explore$v')),
-      HomeTab.series => seriesBrowser(context, key: ValueKey('series$v')),
+      HomeTab.series => seriesBrowser(context, key: ValueKey('series$v-$_renewal')),
       HomeTab.myList => const MyListScreen(),
       HomeTab.history => const HistoryScreen(),
       HomeTab.settings => const SettingsScreen(),
@@ -372,18 +414,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                   child: NavigationRail(
                                     selectedIndex: _railIndex(_tab),
-                                    onDestinationSelected: (i) => setState(() => _tab = _dests[i].$1),
+                                    onDestinationSelected: (i) =>
+                                        i == _dests.length ? _refresh() : setState(() => _tab = _dests[i].$1),
                                     labelType: NavigationRailLabelType.all,
                                     minWidth: 84,
-                                    // No logo here: Inicio shows it, and 10 entries need the room.
+                                    // No logo here: Inicio shows it, and 11 entries need the room.
                                     destinations: [
                                       for (final d in _dests)
-                                        // Tighter rows: 10 entries fit a 720 p TV screen.
+                                        // Tighter rows: 11 entries fit a 720 p TV screen.
                                         NavigationRailDestination(
                                           icon: Icon(d.$2),
                                           label: Text(d.$3),
                                           padding: const EdgeInsets.symmetric(vertical: 0),
                                         ),
+                                      // Not a section: it does its job where you are.
+                                      const NavigationRailDestination(
+                                        icon: _RefreshIcon(),
+                                        label: Text('Actualizar'),
+                                        padding: EdgeInsets.symmetric(vertical: 0),
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -422,4 +471,17 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
+
+/// Turns into a spinner while the lists are being renewed.
+class _RefreshIcon extends StatelessWidget {
+  const _RefreshIcon();
+
+  @override
+  Widget build(BuildContext context) => context.watch<CatalogRefresh>().running
+      ? const SizedBox.square(
+          dimension: 24,
+          child: Padding(padding: EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 2.5)),
+        )
+      : const Icon(Icons.sync);
 }
